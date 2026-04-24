@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SECONDARY="compose-sql2-1"
+SECONDARY="sql2"
 SA_PWD="YourStrongPassw0rd!"
-DB="LabDB"
-N1_DB="LabDB_N1"
+DB="LibDB"
+N1_DB="LibDB_N1"
 BACKUP_DIR="/var/opt/mssql/backup"
 
-FULL_BAK="$BACKUP_DIR/LabDB_full_1.bak"
-DIFF1_BAK="$BACKUP_DIR/LabDB_diff_1.bak"
-DIFF2_BAK="$BACKUP_DIR/LabDB_diff_2.bak"
-DIFF3_BAK="$BACKUP_DIR/LabDB_diff_3.bak"
+FULL_BAK="$BACKUP_DIR/LibDB_full_1.bak"
+DIFF1_BAK="$BACKUP_DIR/LibDB_diff_1.bak"
+DIFF2_BAK="$BACKUP_DIR/LibDB_diff_2.bak"
+DIFF3_BAK="$BACKUP_DIR/LibDB_diff_3.bak"
 
 SQLCMD=(docker exec "$SECONDARY" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No)
 
@@ -43,8 +43,8 @@ echo "[3/7] Restore актуальной БД [$DB]: full + diff1 + diff2 + diff
 RESTORE DATABASE [$DB]
 FROM DISK = N'$FULL_BAK'
 WITH
-  MOVE N'LabDB' TO N'/var/opt/mssql/data/LabDB.mdf',
-  MOVE N'LabDB_log' TO N'/var/opt/mssql/data/LabDB_log.ldf',
+  MOVE N'LibDB' TO N'/var/opt/mssql/data/LibDB.mdf',
+  MOVE N'LibDB_log' TO N'/var/opt/mssql/data/LibDB_log.ldf',
   NORECOVERY,
   REPLACE,
   STATS = 5;
@@ -68,8 +68,8 @@ echo "[4/7] Restore БД точки N-1 [$N1_DB]: full + diff1 + diff2"
 RESTORE DATABASE [$N1_DB]
 FROM DISK = N'$FULL_BAK'
 WITH
-  MOVE N'LabDB' TO N'/var/opt/mssql/data/LabDB_N1.mdf',
-  MOVE N'LabDB_log' TO N'/var/opt/mssql/data/LabDB_N1_log.ldf',
+  MOVE N'LibDB' TO N'/var/opt/mssql/data/LibDB_N1.mdf',
+  MOVE N'LibDB_log' TO N'/var/opt/mssql/data/LibDB_N1_log.ldf',
   NORECOVERY,
   REPLACE,
   STATS = 5;
@@ -95,12 +95,12 @@ GO
 echo "[6/7] Контрольное сравнение данных между [$DB] и [$N1_DB]..."
 "${SQLCMD[@]}" -Q "
 SELECT
-  curr.license_number AS current_value,
-  prev.license_number AS n1_value
-FROM [$DB].dbo.doctor_profiles AS curr
-CROSS JOIN [$N1_DB].dbo.doctor_profiles AS prev
-WHERE curr.user_id = 2
-  AND prev.user_id = 2;
+  curr.title AS current_value,
+  prev.title AS n1_value
+FROM [$DB].dbo.Books AS curr
+CROSS JOIN [$N1_DB].dbo.Books AS prev
+WHERE curr.isbn = '9780743273565'
+  AND prev.isbn = '9780743273565';
 GO
 "
 

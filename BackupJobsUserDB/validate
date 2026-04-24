@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER="compose-sql1-1"
+CONTAINER="sql1"
 SA_PWD="YourStrongPassw0rd!"
 
 docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No -Q "
@@ -12,9 +12,9 @@ GO
 SELECT COUNT(*) AS jobs_cnt
 FROM msdb.dbo.sysjobs
 WHERE name IN (
-  N'Backup_Full_LabDB',
-  N'Backup_Diff_LabDB',
-  N'Backup_Log_LabDB'
+  N'Backup_Full_LibDB',
+  N'Backup_Diff_LibDB',
+  N'Backup_Log_LibDB'
 );
 GO
 "

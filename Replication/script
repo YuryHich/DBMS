@@ -7,10 +7,10 @@ set +H
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-PUB="compose-sql1-1"
-SUB="compose-sql3-1"
+PUB="sql1"
+SUB="sql3"
 SA="YourStrongPassw0rd!"
-DB="LabDB"
+DB="LibDB"
 PUBNAME="UsersPublication"
 PUBDESC="Transactional publication (auto)"
 ARTSCH="dbo"
@@ -46,7 +46,7 @@ echo "=== Publisher: проверка таблицы-статьи ==="
 "${SQLCMD_P[@]}" -d "$DB" -Q "
 IF OBJECT_ID(N'[dbo].[Authors]', N'U') IS NULL
 BEGIN
-  RAISERROR(N'Таблица [dbo].[Authors] не найдена в базе LabDB', 16, 1);
+  RAISERROR(N'Таблица [dbo].[Authors] не найдена в базе LibDB', 16, 1);
 END
 "
 
@@ -84,7 +84,7 @@ END
 echo "=== Publisher: replicationdboption publish ==="
 "${SQLCMD_P[@]}" -Q "
 EXEC sp_replicationdboption
-  @dbname = N'LabDB',
+  @dbname = N'LibDB',
   @optname = N'publish',
   @value = N'true';
 "
@@ -130,8 +130,8 @@ END
 
 echo "=== Subscriber: CREATE DATABASE (если нет) ==="
 "${SQLCMD_S[@]}" -Q "
-IF DB_ID(N'LabDB') IS NULL
-  CREATE DATABASE [LabDB];
+IF DB_ID(N'LibDB') IS NULL
+  CREATE DATABASE [LibDB];
 "
 
 echo "=== Publisher: push subscription и snapshot ==="
@@ -140,7 +140,7 @@ echo "=== Publisher: push subscription и snapshot ==="
 EXEC sp_addsubscription
   @publication = N'UsersPublication',
   @subscriber = N'$SHOST',
-  @destination_db = N'LabDB',
+  @destination_db = N'LibDB',
   @subscription_type = N'Push',
   @sync_type = N'automatic',
   @article = N'all',
@@ -149,7 +149,7 @@ EXEC sp_addsubscription
 EXEC sp_addpushsubscription_agent
   @publication = N'UsersPublication',
   @subscriber = N'$SHOST',
-  @subscriber_db = N'LabDB',
+  @subscriber_db = N'LibDB',
   @subscriber_security_mode = 0,
   @subscriber_login = N'sa',
   @subscriber_password = N'YourStrongPassw0rd!',

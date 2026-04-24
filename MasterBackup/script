@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER="compose-sql1-1"
+CONTAINER="sql1"
 SA_PWD="YourStrongPassw0rd!"
 BACKUP_DIR="/var/opt/mssql/backup"
 MASTER_BAK="$BACKUP_DIR/master_full_1.bak"

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PUB="compose-sql1-1"
-SUB="compose-sql3-1"
+PUB="sql1"
+SUB="sql3"
 SA="YourStrongPassw0rd!"
-DB="LabDB"
+DB="LibDB"
 ARTSCH="dbo"
 ART="Authors"
 

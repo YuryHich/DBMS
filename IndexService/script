@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER="compose-sql1-1"
+CONTAINER="sql1"
 SA_PWD="YourStrongPassw0rd!"
 
 docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No -Q "
 USE msdb;
 GO
-IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Index_Maintenance_LabDB')
-  EXEC sp_delete_job @job_name = N'Index_Maintenance_LabDB';
+IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Index_Maintenance_LibDB')
+  EXEC sp_delete_job @job_name = N'Index_Maintenance_LibDB';
 GO
 
 EXEC sp_add_job
-  @job_name = N'Index_Maintenance_LabDB',
+  @job_name = N'Index_Maintenance_LibDB',
   @enabled = 1,
-  @description = N'REORGANIZE/REBUILD + UPDATE STATS for LabDB';
+  @description = N'REORGANIZE/REBUILD + UPDATE STATS for LibDB';
 GO
 EXEC sp_add_jobstep
-  @job_name = N'Index_Maintenance_LabDB',
+  @job_name = N'Index_Maintenance_LibDB',
   @step_name = N'Maintain Indexes',
   @subsystem = N'TSQL',
   @command = N'
-USE [LabDB];
+USE [LibDB];
 DECLARE @schema NVARCHAR(128), @table NVARCHAR(128), @index NVARCHAR(128), @frag FLOAT, @sql NVARCHAR(MAX);
 DECLARE idx_cursor CURSOR FOR
 SELECT s.name, t.name, i.name, ps.avg_fragmentation_in_percent
@@ -48,15 +48,15 @@ DEALLOCATE idx_cursor;
 EXEC sp_updatestats;';
 GO
 EXEC sp_add_schedule
-  @schedule_name = N'Weekly_Sunday_40000_IDX_LabDB',
+  @schedule_name = N'Weekly_Sunday_40000_IDX_LibDB',
   @freq_type = 8,
   @freq_interval = 1,
   @freq_recurrence_factor = 1,
   @active_start_time = 40000;
 GO
 EXEC sp_attach_schedule
-  @job_name = N'Index_Maintenance_LabDB',
-  @schedule_name = N'Weekly_Sunday_40000_IDX_LabDB';
-EXEC sp_add_jobserver @job_name = N'Index_Maintenance_LabDB';
+  @job_name = N'Index_Maintenance_LibDB',
+  @schedule_name = N'Weekly_Sunday_40000_IDX_LibDB';
+EXEC sp_add_jobserver @job_name = N'Index_Maintenance_LibDB';
 GO
 "

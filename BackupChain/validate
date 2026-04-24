@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PRIMARY="compose-sql1-1"
+PRIMARY="sql1"
 SA_PWD="YourStrongPassw0rd!"
-DB="LabDB"
+DB="LibDB"
 BACKUP_DIR="/var/opt/mssql/backup"
 
-FULL_BAK="$BACKUP_DIR/LabDB_full_1.bak"
-LOG_TRN="$BACKUP_DIR/LabDB_log_1.trn"
-DIFF1_BAK="$BACKUP_DIR/LabDB_diff_1.bak"
-DIFF2_BAK="$BACKUP_DIR/LabDB_diff_2.bak"
-DIFF3_BAK="$BACKUP_DIR/LabDB_diff_3.bak"
+FULL_BAK="$BACKUP_DIR/LibDB_full_1.bak"
+LOG_TRN="$BACKUP_DIR/LibDB_log_1.trn"
+DIFF1_BAK="$BACKUP_DIR/LibDB_diff_1.bak"
+DIFF2_BAK="$BACKUP_DIR/LibDB_diff_2.bak"
+DIFF3_BAK="$BACKUP_DIR/LibDB_diff_3.bak"
 
 SQLCMD=(docker exec "$PRIMARY" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -h -1 -W)
 

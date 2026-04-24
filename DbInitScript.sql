@@ -331,3 +331,105 @@ CREATE INDEX idx_users_email ON Users(email);
 -- → 07_Series → 08_Books → 09_BookAuthors → 10_BookGenres.
 -- Инструкция: DEPLOY.md, скрипт-подсказка: load_from_csv.sql
 -- =============================================================================
+
+-- =============================================================================
+-- Минимальные тестовые данные для экзаменационных подзадач (backup/restore/replication)
+-- =============================================================================
+INSERT INTO Roles (role_name)
+SELECT 'admin'
+WHERE NOT EXISTS (SELECT 1 FROM Roles WHERE role_name = 'admin');
+
+INSERT INTO Roles (role_name)
+SELECT 'reader'
+WHERE NOT EXISTS (SELECT 1 FROM Roles WHERE role_name = 'reader');
+
+INSERT INTO Branches (branch_name, address, city)
+SELECT 'Central Library', 'Lenina 1', 'Minsk'
+WHERE NOT EXISTS (SELECT 1 FROM Branches WHERE branch_name = 'Central Library');
+
+INSERT INTO Branches (branch_name, address, city)
+SELECT 'West Branch', 'Pobediteley 25', 'Minsk'
+WHERE NOT EXISTS (SELECT 1 FROM Branches WHERE branch_name = 'West Branch');
+
+INSERT INTO Publishers (publisher_name, country)
+SELECT 'Scribner', 'USA'
+WHERE NOT EXISTS (SELECT 1 FROM Publishers WHERE publisher_name = 'Scribner');
+
+INSERT INTO Languages (language_name)
+SELECT 'English'
+WHERE NOT EXISTS (SELECT 1 FROM Languages WHERE language_name = 'English');
+
+INSERT INTO Genres (genre_name)
+SELECT 'Classic'
+WHERE NOT EXISTS (SELECT 1 FROM Genres WHERE genre_name = 'Classic');
+
+INSERT INTO Authors (first_name, last_name, date_of_birth, country, biography)
+SELECT 'F. Scott', 'Fitzgerald', '1896-09-24', 'USA', N'American novelist'
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM Authors
+    WHERE first_name = 'F. Scott' AND last_name = 'Fitzgerald'
+);
+
+INSERT INTO Users (username, email, password_hash, first_name, last_name, date_of_birth, role_id, is_active)
+SELECT
+    'admin',
+    'admin@libdb.local',
+    'hash_admin',
+    N'Admin',
+    N'User',
+    '1990-01-01',
+    r.role_id,
+    1
+FROM Roles r
+WHERE r.role_name = 'admin'
+  AND NOT EXISTS (SELECT 1 FROM Users WHERE username = 'admin');
+
+INSERT INTO Books (isbn, title, description, publication_year, publisher_id, language_id, series_id, cover_image_path, default_copy_count)
+SELECT
+    '9780743273565',
+    'The Great Gatsby',
+    N'Classic novel used in exam tasks',
+    1925,
+    p.publisher_id,
+    l.language_id,
+    NULL,
+    NULL,
+    2
+FROM Publishers p
+JOIN Languages l ON l.language_name = 'English'
+WHERE p.publisher_name = 'Scribner'
+  AND NOT EXISTS (SELECT 1 FROM Books WHERE isbn = '9780743273565');
+
+INSERT INTO BookAuthors (book_id, author_id)
+SELECT b.book_id, a.author_id
+FROM Books b
+JOIN Authors a ON a.first_name = 'F. Scott' AND a.last_name = 'Fitzgerald'
+WHERE b.isbn = '9780743273565'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM BookAuthors ba
+      WHERE ba.book_id = b.book_id AND ba.author_id = a.author_id
+  );
+
+INSERT INTO BookGenres (book_id, genre_id)
+SELECT b.book_id, g.genre_id
+FROM Books b
+JOIN Genres g ON g.genre_name = 'Classic'
+WHERE b.isbn = '9780743273565'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM BookGenres bg
+      WHERE bg.book_id = b.book_id AND bg.genre_id = g.genre_id
+  );
+
+INSERT INTO BookCopies (book_id, branch_id, status)
+SELECT b.book_id, br.branch_id, 'available'
+FROM Books b
+JOIN Branches br ON br.branch_name = 'Central Library'
+WHERE b.isbn = '9780743273565'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM BookCopies bc
+      WHERE bc.book_id = b.book_id AND bc.branch_id = br.branch_id
+  );

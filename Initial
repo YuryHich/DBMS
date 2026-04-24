@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+
+# Запуск композа
+docker-compose up -d
+
+# Ожидание готовности (упрощённое)
+echo "Waiting for SQL Server..."
+sleep 15
+
+# Выполнение скрипта
+docker exec -i sql1 /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C < ./DbInitScript.sql
+
+echo "Done!"

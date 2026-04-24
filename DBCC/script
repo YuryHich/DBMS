@@ -1,37 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER="compose-sql1-1"
+CONTAINER="sql1"
 SA_PWD="YourStrongPassw0rd!"
 
 docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No -Q "
 USE msdb;
 GO
-IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Integrity_Check_LabDB')
-  EXEC sp_delete_job @job_name = N'Integrity_Check_LabDB';
+IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Integrity_Check_LibDB')
+  EXEC sp_delete_job @job_name = N'Integrity_Check_LibDB';
 GO
 
 EXEC sp_add_job
-  @job_name = N'Integrity_Check_LabDB',
+  @job_name = N'Integrity_Check_LibDB',
   @enabled = 1,
-  @description = N'DBCC CHECKDB for LabDB';
+  @description = N'DBCC CHECKDB for LibDB';
 GO
 EXEC sp_add_jobstep
-  @job_name = N'Integrity_Check_LabDB',
+  @job_name = N'Integrity_Check_LibDB',
   @step_name = N'Run CHECKDB',
   @subsystem = N'TSQL',
-  @command = N'DBCC CHECKDB ([LabDB]) WITH NO_INFOMSGS, ALL_ERRORMSGS;';
+  @command = N'DBCC CHECKDB ([LibDB]) WITH NO_INFOMSGS, ALL_ERRORMSGS;';
 GO
 EXEC sp_add_schedule
-  @schedule_name = N'Weekly_Sunday_30000_CHECKDB_LabDB',
+  @schedule_name = N'Weekly_Sunday_30000_CHECKDB_LibDB',
   @freq_type = 8,
   @freq_interval = 1,
   @freq_recurrence_factor = 1,
   @active_start_time = 30000;
 GO
 EXEC sp_attach_schedule
-  @job_name = N'Integrity_Check_LabDB',
-  @schedule_name = N'Weekly_Sunday_30000_CHECKDB_LabDB';
-EXEC sp_add_jobserver @job_name = N'Integrity_Check_LabDB';
+  @job_name = N'Integrity_Check_LibDB',
+  @schedule_name = N'Weekly_Sunday_30000_CHECKDB_LibDB';
+EXEC sp_add_jobserver @job_name = N'Integrity_Check_LibDB';
 GO
 "

@@ -1,0 +1,95 @@
+services:
+  sql1:
+    container_name: sql1
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    extra_hosts:
+      - "sql2.DOMAIN:172.28.100.12"
+      - "sql3.DOMAIN:172.28.100.13"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14331:1433"
+    volumes:
+      - sql1_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+      - ./audit/sql1:/audit
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    networks:
+      dbms-net:
+        ipv4_address: 172.28.100.11
+
+  sql2:
+    container_name: sql2
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    extra_hosts:
+      - "sql1.DOMAIN:172.28.100.11"
+      - "sql3.DOMAIN:172.28.100.13"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14332:1433"
+    volumes:
+      - sql2_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+      - ./audit/sql2:/audit
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    networks:
+      dbms-net:
+        ipv4_address: 172.28.100.12
+
+
+  sql3:
+    container_name: sql3
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    extra_hosts:
+      - "sql1.DOMAIN:172.28.100.11"
+      - "sql2.DOMAIN:172.28.100.12"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14333:1433"
+    volumes:
+      - sql3_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+      - ./audit/sql3:/audit
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    networks:
+      dbms-net:
+        ipv4_address: 172.28.100.13
+        
+
+volumes:
+  sql1_data:
+  sql2_data:
+  sql3_data:
+
+networks:
+  dbms-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.100.0/24

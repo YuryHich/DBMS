@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER="compose-sql1-1"
+CONTAINER="sql1"
 SA_PWD="YourStrongPassw0rd!"
 
 docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No -Q "
@@ -19,7 +19,7 @@ EXEC sp_add_jobstep
   @subsystem = N'TSQL',
   @command = N'
 DECLARE @ts NVARCHAR(20) = REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''');
-DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backups/master_FULL_'' + @ts + N''.bak'';
+DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backup/master_FULL_'' + @ts + N''.bak'';
 BACKUP DATABASE master TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT;',
   @on_success_action = 3;
 GO
@@ -29,7 +29,7 @@ EXEC sp_add_jobstep
   @subsystem = N'TSQL',
   @command = N'
 DECLARE @ts NVARCHAR(20) = REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''');
-DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backups/msdb_FULL_'' + @ts + N''.bak'';
+DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backup/msdb_FULL_'' + @ts + N''.bak'';
 BACKUP DATABASE msdb TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT;',
   @on_success_action = 3;
 GO
@@ -39,7 +39,7 @@ EXEC sp_add_jobstep
   @subsystem = N'TSQL',
   @command = N'
 DECLARE @ts NVARCHAR(20) = REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''');
-DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backups/model_FULL_'' + @ts + N''.bak'';
+DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backup/model_FULL_'' + @ts + N''.bak'';
 BACKUP DATABASE model TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT;',
   @on_success_action = 1;
 GO

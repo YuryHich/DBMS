@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PRIMARY="compose-sql1-1"
+PRIMARY="sql1"
 SA_PWD="YourStrongPassw0rd!"
-DB="LabDB"
+DB="LibDB"
 BACKUP_DIR="/var/opt/mssql/backup"
 
-FULL_BAK="$BACKUP_DIR/LabDB_full_1.bak"
-LOG_TRN="$BACKUP_DIR/LabDB_log_1.trn"
-DIFF1_BAK="$BACKUP_DIR/LabDB_diff_1.bak"
-DIFF2_BAK="$BACKUP_DIR/LabDB_diff_2.bak"
-DIFF3_BAK="$BACKUP_DIR/LabDB_diff_3.bak"
+FULL_BAK="$BACKUP_DIR/LibDB_full_1.bak"
+LOG_TRN="$BACKUP_DIR/LibDB_log_1.trn"
+DIFF1_BAK="$BACKUP_DIR/LibDB_diff_1.bak"
+DIFF2_BAK="$BACKUP_DIR/LibDB_diff_2.bak"
+DIFF3_BAK="$BACKUP_DIR/LibDB_diff_3.bak"
 
 SQLCMD=(docker exec "$PRIMARY" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No)
 
@@ -44,11 +44,11 @@ echo "[4/8] Цикл 1: изменения + diff_1"
 "${SQLCMD[@]}" -Q "
 USE [$DB];
 GO
-SELECT * FROM users WHERE email = 'admin@labdb.by';
+SELECT username, first_name, email FROM Users WHERE username = 'admin';
 GO
-UPDATE users SET first_name = N'Администратор' WHERE email = 'admin@labdb.by';
+UPDATE Users SET first_name = N'Administrator_v1' WHERE username = 'admin';
 GO
-SELECT * FROM users WHERE email = 'admin@labdb.by';
+SELECT username, first_name, email FROM Users WHERE username = 'admin';
 GO
 BACKUP DATABASE [$DB]
 TO DISK = N'$DIFF1_BAK'
@@ -60,11 +60,11 @@ echo "[5/8] Цикл 2: изменения + diff_2"
 "${SQLCMD[@]}" -Q "
 USE [$DB];
 GO
-SELECT * FROM institutions WHERE type = 'clinic';
+SELECT branch_name, address FROM Branches WHERE branch_name = 'Central Library';
 GO
-UPDATE institutions SET address = N'ул. Жукова 18, Минск' WHERE type = 'clinic';
+UPDATE Branches SET address = N'Pobediteley 99' WHERE branch_name = 'Central Library';
 GO
-SELECT * FROM institutions WHERE type = 'clinic';
+SELECT branch_name, address FROM Branches WHERE branch_name = 'Central Library';
 GO
 BACKUP DATABASE [$DB]
 TO DISK = N'$DIFF2_BAK'
@@ -76,11 +76,11 @@ echo "[6/8] Цикл 3: изменения + diff_3"
 "${SQLCMD[@]}" -Q "
 USE [$DB];
 GO
-SELECT * FROM doctor_profiles WHERE user_id = 2;
+SELECT isbn, title FROM Books WHERE isbn = '9780743273565';
 GO
-UPDATE doctor_profiles SET license_number = 'LIC-432100' WHERE user_id = 2;
+UPDATE Books SET title = N'The Great Gatsby (Exam Edition)' WHERE isbn = '9780743273565';
 GO
-SELECT * FROM doctor_profiles WHERE user_id = 2;
+SELECT isbn, title FROM Books WHERE isbn = '9780743273565';
 GO
 BACKUP DATABASE [$DB]
 TO DISK = N'$DIFF3_BAK'

@@ -5,22 +5,22 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-PRIMARY="compose-sql1-1"
-SECONDARY="compose-sql2-1"
+PRIMARY="sql1"
+SECONDARY="sql2"
 SA="YourStrongPassw0rd!"
-DB="LabDB"
+DB="LibDB"
 PRIMARY_SRV="sql1"
 BACKUP_DIR="/var/opt/mssql/backup"
-FULLBAK="LabDB_full.bak"
+FULLBAK="LibDB_full.bak"
 SCHED_MIN="3"
 RETAIN="4320"
 
-JOB_BACKUP="LSBackup_LabDB"
-JOB_COPY="LSCopy_sql1_LabDB"
-JOB_RESTORE="LSRestore_sql1_LabDB"
-SCHED_BACKUP="LSBackup_Every${SCHED_MIN}Min_LabDB"
-SCHED_COPY="LSCopy_Every${SCHED_MIN}Min_LabDB"
-SCHED_RESTORE="LSRestore_Every${SCHED_MIN}Min_LabDB"
+JOB_BACKUP="LSBackup_LibDB"
+JOB_COPY="LSCopy_sql1_LibDB"
+JOB_RESTORE="LSRestore_sql1_LibDB"
+SCHED_BACKUP="LSBackup_Every${SCHED_MIN}Min_LibDB"
+SCHED_COPY="LSCopy_Every${SCHED_MIN}Min_LibDB"
+SCHED_RESTORE="LSRestore_Every${SCHED_MIN}Min_LibDB"
 
 SQLCMD1=(docker exec "$PRIMARY" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -b)
 SQLCMD2=(docker exec "$SECONDARY" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -b)
@@ -40,31 +40,31 @@ wait_sql "$SECONDARY"
 
 echo "=== Primary: RECOVERY FULL и полный бэкап ==="
 "${SQLCMD1[@]}" -Q "
-ALTER DATABASE [LabDB] SET RECOVERY FULL;
-BACKUP DATABASE [LabDB]
+ALTER DATABASE [LibDB] SET RECOVERY FULL;
+BACKUP DATABASE [LibDB]
 TO DISK = N'$BACKUP_DIR/$FULLBAK'
-WITH FORMAT, INIT, NAME = N'LabDB Full Backup';
+WITH FORMAT, INIT, NAME = N'LibDB Full Backup';
 "
 
 echo "=== Secondary: удаление старой БД (если есть) и RESTORE NORECOVERY ==="
 "${SQLCMD2[@]}" -Q "
-IF DB_ID(N'LabDB') IS NOT NULL
+IF DB_ID(N'LibDB') IS NOT NULL
 BEGIN
-  ALTER DATABASE [LabDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-  DROP DATABASE [LabDB];
+  ALTER DATABASE [LibDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+  DROP DATABASE [LibDB];
 END
-RESTORE DATABASE [LabDB]
+RESTORE DATABASE [LibDB]
 FROM DISK = N'$BACKUP_DIR/$FULLBAK'
 WITH NORECOVERY,
-  MOVE N'LabDB' TO N'/var/opt/mssql/data/LabDB.mdf',
-  MOVE N'LabDB_log' TO N'/var/opt/mssql/data/LabDB_log.ldf';
+  MOVE N'LibDB' TO N'/var/opt/mssql/data/LibDB.mdf',
+  MOVE N'LibDB_log' TO N'/var/opt/mssql/data/LibDB_log.ldf';
 "
 
 echo "=== Primary: sp_add_log_shipping_primary_database ==="
 "${SQLCMD1[@]}" -Q "
 DECLARE @id UNIQUEIDENTIFIER;
 EXEC master.dbo.sp_add_log_shipping_primary_database
-  @database = N'LabDB',
+  @database = N'LibDB',
   @backup_directory = N'$BACKUP_DIR',
   @backup_share = N'$BACKUP_DIR',
   @backup_job_name = N'$JOB_BACKUP',
@@ -81,7 +81,7 @@ echo "=== Secondary: sp_add_log_shipping_secondary_primary ==="
 DECLARE @sid UNIQUEIDENTIFIER;
 EXEC master.dbo.sp_add_log_shipping_secondary_primary
   @primary_server = N'$PRIMARY_SRV',
-  @primary_database = N'LabDB',
+  @primary_database = N'LibDB',
   @backup_source_directory = N'$BACKUP_DIR',
   @backup_destination_directory = N'$BACKUP_DIR',
   @copy_job_name = N'$JOB_COPY',
@@ -93,9 +93,9 @@ EXEC master.dbo.sp_add_log_shipping_secondary_primary
 echo "=== Secondary: sp_add_log_shipping_secondary_database ==="
 "${SQLCMD2[@]}" -Q "
 EXEC master.dbo.sp_add_log_shipping_secondary_database
-  @secondary_database = N'LabDB',
+  @secondary_database = N'LibDB',
   @primary_server = N'$PRIMARY_SRV',
-  @primary_database = N'LabDB',
+  @primary_database = N'LibDB',
   @restore_delay = 0,
   @restore_mode = 0,
   @disconnect_users = 0,

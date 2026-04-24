@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-PRIMARY="compose-sql1-1"
-SECONDARY="compose-sql2-1"
+PRIMARY="sql1"
+SECONDARY="sql2"
 SA_PWD="YourStrongPassw0rd!"
 SQLCMD_P="docker exec $PRIMARY /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -No"
 SQLCMD_S="docker exec $SECONDARY /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -No"

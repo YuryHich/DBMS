@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER="compose-sql1-1"
+CONTAINER="sql1"
 SA_PWD="YourStrongPassw0rd!"
-DB="LabDB"
-BACKUP_DIR="/var/opt/mssql/backups"
+DB="LibDB"
+BACKUP_DIR="/var/opt/mssql/backup"
 FULL_START=20000
 DIFF_HOURS=6
 LOG_MIN=15
@@ -22,73 +22,73 @@ echo "[2/3] Create jobs for FULL/DIFF/LOG backups"
 USE msdb;
 GO
 
-IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Backup_Full_LabDB')
-  EXEC sp_delete_job @job_name = N'Backup_Full_LabDB';
-IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Backup_Diff_LabDB')
-  EXEC sp_delete_job @job_name = N'Backup_Diff_LabDB';
-IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Backup_Log_LabDB')
-  EXEC sp_delete_job @job_name = N'Backup_Log_LabDB';
+IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Backup_Full_LibDB')
+  EXEC sp_delete_job @job_name = N'Backup_Full_LibDB';
+IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Backup_Diff_LibDB')
+  EXEC sp_delete_job @job_name = N'Backup_Diff_LibDB';
+IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Backup_Log_LibDB')
+  EXEC sp_delete_job @job_name = N'Backup_Log_LibDB';
 GO
 
-EXEC sp_add_job @job_name = N'Backup_Full_LabDB', @enabled = 1;
+EXEC sp_add_job @job_name = N'Backup_Full_LibDB', @enabled = 1;
 EXEC sp_add_jobstep
-  @job_name = N'Backup_Full_LabDB',
+  @job_name = N'Backup_Full_LibDB',
   @step_name = N'Run Full Backup',
   @subsystem = N'TSQL',
   @command = N'
 DECLARE @path NVARCHAR(500) =
-  N''/var/opt/mssql/backups/LabDB_FULL_'' +
+  N''/var/opt/mssql/backup/LibDB_FULL_'' +
   REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''') + N''.bak'';
-BACKUP DATABASE [LabDB] TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT, STATS = 10;';
+BACKUP DATABASE [LibDB] TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT, STATS = 10;';
 EXEC sp_add_schedule
-  @schedule_name = N'LabDB_Daily_Full',
+  @schedule_name = N'LibDB_Daily_Full',
   @freq_type = 4,
   @freq_interval = 1,
   @active_start_time = 20000;
-EXEC sp_attach_schedule @job_name = N'Backup_Full_LabDB', @schedule_name = N'LabDB_Daily_Full';
-EXEC sp_add_jobserver @job_name = N'Backup_Full_LabDB';
+EXEC sp_attach_schedule @job_name = N'Backup_Full_LibDB', @schedule_name = N'LibDB_Daily_Full';
+EXEC sp_add_jobserver @job_name = N'Backup_Full_LibDB';
 GO
 
-EXEC sp_add_job @job_name = N'Backup_Diff_LabDB', @enabled = 1;
+EXEC sp_add_job @job_name = N'Backup_Diff_LibDB', @enabled = 1;
 EXEC sp_add_jobstep
-  @job_name = N'Backup_Diff_LabDB',
+  @job_name = N'Backup_Diff_LibDB',
   @step_name = N'Run Differential Backup',
   @subsystem = N'TSQL',
   @command = N'
 DECLARE @path NVARCHAR(500) =
-  N''/var/opt/mssql/backups/LabDB_DIFF_'' +
+  N''/var/opt/mssql/backup/LibDB_DIFF_'' +
   REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''') + N''.bak'';
-BACKUP DATABASE [LabDB] TO DISK = @path WITH DIFFERENTIAL, COMPRESSION, CHECKSUM, INIT, STATS = 10;';
+BACKUP DATABASE [LibDB] TO DISK = @path WITH DIFFERENTIAL, COMPRESSION, CHECKSUM, INIT, STATS = 10;';
 EXEC sp_add_schedule
-  @schedule_name = N'LabDB_Every6Hours_Diff',
+  @schedule_name = N'LibDB_Every6Hours_Diff',
   @freq_type = 4,
   @freq_interval = 1,
   @freq_subday_type = 8,
   @freq_subday_interval = 6,
   @active_start_time = 20000;
-EXEC sp_attach_schedule @job_name = N'Backup_Diff_LabDB', @schedule_name = N'LabDB_Every6Hours_Diff';
-EXEC sp_add_jobserver @job_name = N'Backup_Diff_LabDB';
+EXEC sp_attach_schedule @job_name = N'Backup_Diff_LibDB', @schedule_name = N'LibDB_Every6Hours_Diff';
+EXEC sp_add_jobserver @job_name = N'Backup_Diff_LibDB';
 GO
 
-EXEC sp_add_job @job_name = N'Backup_Log_LabDB', @enabled = 1;
+EXEC sp_add_job @job_name = N'Backup_Log_LibDB', @enabled = 1;
 EXEC sp_add_jobstep
-  @job_name = N'Backup_Log_LabDB',
+  @job_name = N'Backup_Log_LibDB',
   @step_name = N'Run Log Backup',
   @subsystem = N'TSQL',
   @command = N'
 DECLARE @path NVARCHAR(500) =
-  N''/var/opt/mssql/backups/LabDB_LOG_'' +
+  N''/var/opt/mssql/backup/LibDB_LOG_'' +
   REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''') + N''.trn'';
-BACKUP LOG [LabDB] TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT, STATS = 10;';
+BACKUP LOG [LibDB] TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT, STATS = 10;';
 EXEC sp_add_schedule
-  @schedule_name = N'LabDB_Every15Min_Log',
+  @schedule_name = N'LibDB_Every15Min_Log',
   @freq_type = 4,
   @freq_interval = 1,
   @freq_subday_type = 4,
   @freq_subday_interval = 15,
   @active_start_time = 0;
-EXEC sp_attach_schedule @job_name = N'Backup_Log_LabDB', @schedule_name = N'LabDB_Every15Min_Log';
-EXEC sp_add_jobserver @job_name = N'Backup_Log_LabDB';
+EXEC sp_attach_schedule @job_name = N'Backup_Log_LibDB', @schedule_name = N'LibDB_Every15Min_Log';
+EXEC sp_add_jobserver @job_name = N'Backup_Log_LibDB';
 GO
 "
 
