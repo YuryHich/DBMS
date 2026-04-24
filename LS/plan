@@ -1,0 +1,72 @@
+# Lab 5: Log Shipping
+
+## Цель
+
+Настроить перенос журналов транзакций из базы **`LabDB`** на primary-сервере на secondary-сервер так, чтобы secondary поддерживался в standby/norecovery-состоянии и мог быть быстро поднят при аварии.
+
+## Краткая теория
+
+Log Shipping в SQL Server состоит из трёх регулярных операций:
+
+1. На **primary** выполняется `BACKUP LOG`.
+2. На **secondary** копируются файлы журналов.
+3. На **secondary** выполняется `RESTORE LOG`.
+
+В результате secondary обычно недоступен для записи и используется как тёплая резервная копия. Переключение ролей не автоматическое: failover выполняется вручную командой `WITH RECOVERY`.
+
+## Параметры сценария
+
+- **Primary:** контейнер `compose-sql1-1`, имя сервера в T-SQL — **`sql1`**.
+- **Secondary:** контейнер `compose-sql2-1`.
+- **База:** `LabDB` (существует на primary).
+- **Каталог бэкапов (общий том):** `/var/opt/mssql/backup`.
+- **Полный бэкап:** `LabDB_full.bak`.
+- **Интервал заданий:** каждые **3** минут.
+- **Логические имена файлов БД:** `LabDB` и `LabDB_log` для `RESTORE ... MOVE`.
+
+## Предусловия
+
+1. Оба контейнера доступны и SQL Server запущен.
+2. На primary включён SQL Server Agent.
+3. База `LabDB` доступна на primary.
+4. Каталог `/var/opt/mssql/backup` доступен обоим экземплярам SQL Server.
+
+## Что выполняет `script.sh`
+
+1. На primary переводит `LabDB` в `RECOVERY FULL` (если нужно) и создаёт полный бэкап `/var/opt/mssql/backup/LabDB_full.bak`.
+2. На secondary удаляет старую копию БД (если есть) и делает `RESTORE DATABASE ... WITH NORECOVERY, MOVE ...`.
+3. На primary создаёт конфигурацию log shipping через `sp_add_log_shipping_primary_database` и job `LSBackup_LabDB`.
+4. На secondary создаёт конфигурацию приёма/восстановления через:
+   - `sp_add_log_shipping_secondary_primary`
+   - `sp_add_log_shipping_secondary_database`
+   с jobs `LSCopy_sql1_LabDB` и `LSRestore_sql1_LabDB`.
+5. Создаёт и привязывает расписания (`sp_add_schedule`, `sp_attach_schedule`) и включает jobs.
+6. Запускает jobs вручную один раз (`sp_start_job`) для первичной smoke-проверки.
+
+## Как проверить результат
+
+1. Запустить `validate.sh` и убедиться, что jobs созданы и активны.
+2. Проверить историю выполнения jobs в `msdb.dbo.sysjobhistory`.
+3. Проверить, что secondary получает новые логи и остаётся в ожидаемом состоянии (`RESTORING` или `STANDBY` в зависимости от конфигурации).
+
+## Ручной аварийный failover
+
+Если primary недоступен, на secondary завершите цепочку восстановления:
+
+```sql
+RESTORE DATABASE LabDB WITH RECOVERY;
+USE LabDB;
+-- Проверочные SELECT по данным
+```
+
+После `WITH RECOVERY` база становится рабочей для чтения/записи, но перестаёт участвовать в log shipping как secondary.
+
+## Типовые проблемы
+
+- **Ошибка при `sp_add_log_shipping_*`:** конфигурация уже существует в `msdb`.
+- **Ошибка `RESTORE ... MOVE`:** неверные `logical_data_name` / `logical_log_name`.
+- **Jobs не стартуют:** SQL Server Agent выключен или недоступен общий каталог `/var/opt/mssql/backup`.
+
+## Повторный запуск
+
+Перед повторной настройкой очистите старую LS-конфигурацию (jobs и записи в `msdb`) или поднимите контейнеры с чистыми томами.

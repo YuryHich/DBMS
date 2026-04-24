@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PRIMARY="compose-sql1-1"
+SECONDARY="compose-sql2-1"
+SA="YourStrongPassw0rd!"
+DB="LabDB"
+JOB_BACKUP="LSBackup_LabDB"
+JOB_COPY="LSCopy_sql1_LabDB"
+JOB_RESTORE="LSRestore_sql1_LabDB"
+
+SQLCMD1=(docker exec "$PRIMARY" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -h -1 -W)
+SQLCMD2=(docker exec "$SECONDARY" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -h -1 -W)
+
+echo "=== Primary: job $JOB_BACKUP ==="
+c1=$("${SQLCMD1[@]}" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(10)) FROM msdb.dbo.sysjobs WHERE name = N'$JOB_BACKUP';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+[[ "$c1" == "1" ]] || { echo "Нет job $JOB_BACKUP на primary" >&2; exit 1; }
+
+echo "=== Secondary: jobs $JOB_COPY, $JOB_RESTORE ==="
+c2=$("${SQLCMD2[@]}" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(10)) FROM msdb.dbo.sysjobs WHERE name IN (N'$JOB_COPY', N'$JOB_RESTORE');" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+[[ "$c2" == "2" ]] || { echo "Ожидались 2 LS job на secondary, count=$c2" >&2; exit 1; }
+
+echo "=== Secondary: состояние БД (ожидается RESTORING до failover) ==="
+st=$("${SQLCMD2[@]}" -Q "SET NOCOUNT ON; SELECT state_desc FROM sys.databases WHERE name = N'$DB';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+if [[ "$st" != "RESTORING" ]]; then
+  echo "Предупреждение: state_desc='$st' (ожидали RESTORING для активного log shipping)" >&2
+fi
+
+echo "OK"

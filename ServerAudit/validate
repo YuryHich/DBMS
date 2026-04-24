@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+SQLCMD="docker exec $CONTAINER /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -No"
+
+echo "=== Validate: Server Audit Lab3_ServerAudit включён ==="
+out=$($SQLCMD -h -1 -W -Q "SET NOCOUNT ON; SELECT CAST(is_state_enabled AS varchar) FROM sys.server_audits WHERE name = N'Lab3_ServerAudit';" | tr -d '[:space:]')
+if [[ "$out" != "1" ]]; then
+  echo "Ожидалось is_state_enabled=1, получено: '$out'" >&2
+  exit 1
+fi
+
+echo "=== Validate: Database Audit Specification Lab3_DbAuditSpec включена ==="
+out2=$($SQLCMD -h -1 -W -d "LibDB" -Q "SET NOCOUNT ON; SELECT CAST(is_state_enabled AS varchar) FROM sys.database_audit_specifications WHERE name = N'Lab3_DbAuditSpec';" | tr -d '[:space:]')
+if [[ "$out2" != "1" ]]; then
+  echo "Ожидалось is_state_enabled=1 в БД LibDB, получено: '$out2'" >&2
+  exit 1
+fi
+echo "OK"

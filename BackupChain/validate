@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PRIMARY="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+DB="LabDB"
+BACKUP_DIR="/var/opt/mssql/backup"
+
+FULL_BAK="$BACKUP_DIR/LabDB_full_1.bak"
+LOG_TRN="$BACKUP_DIR/LabDB_log_1.trn"
+DIFF1_BAK="$BACKUP_DIR/LabDB_diff_1.bak"
+DIFF2_BAK="$BACKUP_DIR/LabDB_diff_2.bak"
+DIFF3_BAK="$BACKUP_DIR/LabDB_diff_3.bak"
+
+SQLCMD=(docker exec "$PRIMARY" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -h -1 -W)
+
+echo "=== Проверка файлов backup ==="
+for f in "$FULL_BAK" "$LOG_TRN" "$DIFF1_BAK" "$DIFF2_BAK" "$DIFF3_BAK"; do
+  docker exec "$PRIMARY" test -f "$f" || { echo "Файл не найден: $f" >&2; exit 1; }
+done
+
+echo "=== Проверка записей в msdb.backupset ==="
+cnt_d=$("${SQLCMD[@]}" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(20)) FROM msdb.dbo.backupset WHERE database_name = N'$DB' AND type = 'D';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+cnt_l=$("${SQLCMD[@]}" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(20)) FROM msdb.dbo.backupset WHERE database_name = N'$DB' AND type = 'L';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+cnt_i=$("${SQLCMD[@]}" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(20)) FROM msdb.dbo.backupset WHERE database_name = N'$DB' AND type = 'I';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+
+[[ "$cnt_d" -ge 1 ]] || { echo "Ожидался хотя бы 1 full backup (type D), получено: $cnt_d" >&2; exit 1; }
+[[ "$cnt_l" -ge 1 ]] || { echo "Ожидался хотя бы 1 log backup (type L), получено: $cnt_l" >&2; exit 1; }
+[[ "$cnt_i" -ge 3 ]] || { echo "Ожидались минимум 3 diff backup (type I), получено: $cnt_i" >&2; exit 1; }
+
+echo "OK"

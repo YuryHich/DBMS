@@ -1,0 +1,65 @@
+#!/bin/bash
+set -e
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+SQLCMD="docker exec $CONTAINER /opt/mssql-tools18/bin/sqlcmd \
+  -S localhost -U sa -P "$SA_PWD" -C -No"
+
+echo "=== SQL Server Audit: Lab3_ServerAudit + БД LibDB ==="
+
+echo "[1/3] Удаление старой Database Audit Specification (если есть)..."
+$SQLCMD -Q "
+USE LibDB;
+GO
+IF EXISTS (SELECT 1 FROM sys.database_audit_specifications WHERE name = N'Lab3_DbAuditSpec')
+BEGIN
+  ALTER DATABASE AUDIT SPECIFICATION [Lab3_DbAuditSpec] WITH (STATE = OFF);
+  DROP DATABASE AUDIT SPECIFICATION [Lab3_DbAuditSpec];
+END
+GO
+"
+
+echo "[2/3] Server Audit и Server Audit Specification (входы)..."
+$SQLCMD -Q "
+USE master;
+GO
+IF EXISTS (SELECT 1 FROM sys.server_audit_specifications WHERE name = N'Lab3_ServerAuditSpec')
+BEGIN
+  ALTER SERVER AUDIT SPECIFICATION [Lab3_ServerAuditSpec] WITH (STATE = OFF);
+  DROP SERVER AUDIT SPECIFICATION [Lab3_ServerAuditSpec];
+END
+GO
+IF EXISTS (SELECT 1 FROM sys.server_audits WHERE name = N'Lab3_ServerAudit')
+BEGIN
+  ALTER SERVER AUDIT [Lab3_ServerAudit] WITH (STATE = OFF);
+  DROP SERVER AUDIT [Lab3_ServerAudit];
+END
+GO
+CREATE SERVER AUDIT [Lab3_ServerAudit]
+TO FILE (FILEPATH = N'/audit/', MAXSIZE = 50 MB, MAX_ROLLOVER_FILES = 3)
+WITH (ON_FAILURE = CONTINUE);
+GO
+CREATE SERVER AUDIT SPECIFICATION [Lab3_ServerAuditSpec]
+FOR SERVER AUDIT [Lab3_ServerAudit]
+ADD (FAILED_LOGIN_GROUP),
+ADD (SUCCESSFUL_LOGIN_GROUP);
+GO
+ALTER SERVER AUDIT [Lab3_ServerAudit] WITH (STATE = ON);
+ALTER SERVER AUDIT SPECIFICATION [Lab3_ServerAuditSpec] WITH (STATE = ON);
+GO
+"
+
+echo "[3/3] Database Audit Specification (DML: схема dbo)..."
+$SQLCMD -Q "
+USE LibDB;
+GO
+CREATE DATABASE AUDIT SPECIFICATION [Lab3_DbAuditSpec]
+FOR SERVER AUDIT [Lab3_ServerAudit]
+ADD (SELECT, INSERT, UPDATE, DELETE ON SCHEMA::dbo BY public);
+GO
+ALTER DATABASE AUDIT SPECIFICATION [Lab3_DbAuditSpec] WITH (STATE = ON);
+GO
+"
+
+echo "=== Готово. Просмотр: SELECT * FROM sys.fn_get_audit_file(N'/audit/Lab3_ServerAudit_*.sqlaudit', DEFAULT, DEFAULT); ==="

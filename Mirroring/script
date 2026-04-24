@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+
+
+
+
+
+
+
+
+
+set -euo pipefail
+set +H
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+PRINCIPAL="compose-sql5-1"
+MIRROR="compose-sql6-1"
+WITNESS="compose-sql4-1"
+SA_PASS="YourStrongPassw0rd!"
+DB="LabDB"
+BAK_DIR="/var/opt/mssql/backup"
+BAK_FILE="LabDB_mirror.bak"
+TRN_FILE="LabDB_mirror.trn"
+MPORT="5022"
+
+SQLCMD_P=(docker exec "$PRINCIPAL" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASS" -C -b)
+SQLCMD_M=(docker exec "$MIRROR" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASS" -C -b)
+SQLCMD_W=(docker exec "$WITNESS" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASS" -C -b)
+
+wait_sql() {
+  local n=0
+  local ctn="$1"
+  while ! docker exec "$ctn" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASS" -C -Q "SELECT 1" -b -o /dev/null 2>/dev/null; do
+    n=$((n + 1))
+    if [[ $n -gt 60 ]]; then echo "Timeout waiting for $ctn"; exit 1; fi
+    sleep 2
+  done
+}
+
+echo "=== Ожидание SQL Server (witness, principal, mirror) ==="
+wait_sql "$WITNESS"
+wait_sql "$PRINCIPAL"
+wait_sql "$MIRROR"
+
+rm -f "$ROOT/backup/sql5.cer" "$ROOT/backup/sql5.pvk" \
+      "$ROOT/backup/sql6.cer" "$ROOT/backup/sql6.pvk" \
+      "$ROOT/backup/sql4.cer" "$ROOT/backup/sql4.pvk"
+
+echo "=== Снятие прежнего зеркалирования (если было) ==="
+"${SQLCMD_P[@]}" -Q "
+BEGIN TRY
+  IF DB_ID(N'LabDB') IS NOT NULL AND EXISTS (
+    SELECT 1 FROM sys.database_mirroring WHERE database_id = DB_ID(N'LabDB') AND mirroring_guid IS NOT NULL)
+    ALTER DATABASE [LabDB] SET PARTNER OFF;
+END TRY BEGIN CATCH END CATCH
+" || true
+"${SQLCMD_M[@]}" -Q "
+BEGIN TRY
+  IF DB_ID(N'LabDB') IS NOT NULL AND EXISTS (
+    SELECT 1 FROM sys.database_mirroring WHERE database_id = DB_ID(N'LabDB') AND mirroring_guid IS NOT NULL)
+    ALTER DATABASE [LabDB] SET PARTNER OFF;
+END TRY BEGIN CATCH END CATCH
+" || true
+
+echo "=== База на principal ==="
+"${SQLCMD_P[@]}" -Q "
+IF DB_ID(N'LabDB') IS NULL
+  CREATE DATABASE [LabDB];
+ALTER DATABASE [LabDB] SET RECOVERY FULL;
+"
+
+echo "=== A: principal — Master Key, cert_sql5, экспорт ==="
+"${SQLCMD_P[@]}" -Q "
+USE master;
+IF NOT EXISTS (SELECT 1 FROM sys.symmetric_keys WHERE name = '##MS_DatabaseMasterKey##')
+    CREATE MASTER KEY ENCRYPTION BY PASSWORD = N'iGtpOSAJ09#TlHeHk=03T#q2OZg+forD';
+IF EXISTS (SELECT 1 FROM sys.endpoints WHERE name = N'Mirroring')
+BEGIN
+    ALTER ENDPOINT [Mirroring] STATE = STOPPED;
+    DROP ENDPOINT [Mirroring];
+END
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'sql6_login' AND type = 'C') DROP LOGIN [sql6_login];
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'sql4_login' AND type = 'C') DROP LOGIN [sql4_login];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql6') DROP CERTIFICATE [cert_sql6];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql4') DROP CERTIFICATE [cert_sql4];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql5') DROP CERTIFICATE [cert_sql5];
+CREATE CERTIFICATE [cert_sql5]
+    WITH SUBJECT = N'sql5 mirroring certificate',
+    START_DATE = '2024-01-01',
+    EXPIRY_DATE = '2030-01-01';
+BACKUP CERTIFICATE [cert_sql5]
+    TO FILE = N'$BAK_DIR/sql5.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql5.pvk', ENCRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+"
+
+echo "=== B1: mirror — cert_sql6, импорт cert_sql5 ==="
+"${SQLCMD_M[@]}" -Q "
+USE master;
+IF NOT EXISTS (SELECT 1 FROM sys.symmetric_keys WHERE name = '##MS_DatabaseMasterKey##')
+    CREATE MASTER KEY ENCRYPTION BY PASSWORD = N'iGtpOSAJ09#TlHeHk=03T#q2OZg+forD';
+IF EXISTS (SELECT 1 FROM sys.endpoints WHERE name = N'Mirroring')
+BEGIN
+    ALTER ENDPOINT [Mirroring] STATE = STOPPED;
+    DROP ENDPOINT [Mirroring];
+END
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'sql5_login' AND type = 'C') DROP LOGIN [sql5_login];
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'sql4_login' AND type = 'C') DROP LOGIN [sql4_login];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql5') DROP CERTIFICATE [cert_sql5];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql4') DROP CERTIFICATE [cert_sql4];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql6') DROP CERTIFICATE [cert_sql6];
+CREATE CERTIFICATE [cert_sql6]
+    WITH SUBJECT = N'sql6 mirroring certificate',
+    START_DATE = '2024-01-01',
+    EXPIRY_DATE = '2030-01-01';
+BACKUP CERTIFICATE [cert_sql6]
+    TO FILE = N'$BAK_DIR/sql6.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql6.pvk', ENCRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE CERTIFICATE [cert_sql5]
+    FROM FILE = N'$BAK_DIR/sql5.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql5.pvk', DECRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE LOGIN [sql5_login] FROM CERTIFICATE [cert_sql5];
+"
+
+echo "=== C: witness — cert_sql4, endpoint WITNESS ==="
+"${SQLCMD_W[@]}" -Q "
+USE master;
+IF NOT EXISTS (SELECT 1 FROM sys.symmetric_keys WHERE name = '##MS_DatabaseMasterKey##')
+    CREATE MASTER KEY ENCRYPTION BY PASSWORD = N'iGtpOSAJ09#TlHeHk=03T#q2OZg+forD';
+IF EXISTS (SELECT 1 FROM sys.endpoints WHERE name = N'Mirroring')
+BEGIN
+    ALTER ENDPOINT [Mirroring] STATE = STOPPED;
+    DROP ENDPOINT [Mirroring];
+END
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'sql5_login' AND type = 'C') DROP LOGIN [sql5_login];
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'sql6_login' AND type = 'C') DROP LOGIN [sql6_login];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql5') DROP CERTIFICATE [cert_sql5];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql6') DROP CERTIFICATE [cert_sql6];
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql4') DROP CERTIFICATE [cert_sql4];
+CREATE CERTIFICATE [cert_sql4]
+    WITH SUBJECT = N'sql4 witness certificate',
+    START_DATE = '2024-01-01',
+    EXPIRY_DATE = '2030-01-01';
+BACKUP CERTIFICATE [cert_sql4]
+    TO FILE = N'$BAK_DIR/sql4.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql4.pvk', ENCRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE CERTIFICATE [cert_sql5]
+    FROM FILE = N'$BAK_DIR/sql5.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql5.pvk', DECRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE LOGIN [sql5_login] FROM CERTIFICATE [cert_sql5];
+CREATE CERTIFICATE [cert_sql6]
+    FROM FILE = N'$BAK_DIR/sql6.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql6.pvk', DECRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE LOGIN [sql6_login] FROM CERTIFICATE [cert_sql6];
+CREATE ENDPOINT [Mirroring]
+    AS TCP (LISTENER_PORT = $MPORT)
+    FOR DATABASE_MIRRORING (ROLE = WITNESS, AUTHENTICATION = CERTIFICATE [cert_sql4], ENCRYPTION = REQUIRED ALGORITHM AES);
+ALTER ENDPOINT [Mirroring] STATE = STARTED;
+GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql5_login];
+GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql6_login];
+"
+
+echo "=== B2: mirror — импорт cert_sql4 ==="
+"${SQLCMD_M[@]}" -Q "
+USE master;
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'cert_sql4') DROP CERTIFICATE [cert_sql4];
+CREATE CERTIFICATE [cert_sql4]
+    FROM FILE = N'$BAK_DIR/sql4.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql4.pvk', DECRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE LOGIN [sql4_login] FROM CERTIFICATE [cert_sql4];
+"
+
+echo "=== D: principal — импорт cert_sql6, cert_sql4 ==="
+"${SQLCMD_P[@]}" -Q "
+USE master;
+CREATE CERTIFICATE [cert_sql6]
+    FROM FILE = N'$BAK_DIR/sql6.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql6.pvk', DECRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE LOGIN [sql6_login] FROM CERTIFICATE [cert_sql6];
+CREATE CERTIFICATE [cert_sql4]
+    FROM FILE = N'$BAK_DIR/sql4.cer'
+    WITH PRIVATE KEY (FILE = N'$BAK_DIR/sql4.pvk', DECRYPTION BY PASSWORD = N'o4KcAkJI4_muMe5#=XDM2v5M');
+CREATE LOGIN [sql4_login] FROM CERTIFICATE [cert_sql4];
+"
+
+echo "=== E: principal — endpoint PARTNER ==="
+"${SQLCMD_P[@]}" -Q "
+CREATE ENDPOINT [Mirroring]
+    AS TCP (LISTENER_PORT = $MPORT)
+    FOR DATABASE_MIRRORING (ROLE = PARTNER, AUTHENTICATION = CERTIFICATE [cert_sql5], ENCRYPTION = REQUIRED ALGORITHM AES);
+ALTER ENDPOINT [Mirroring] STATE = STARTED;
+GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql6_login];
+GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql4_login];
+"
+
+echo "=== F: mirror — endpoint PARTNER ==="
+"${SQLCMD_M[@]}" -Q "
+CREATE ENDPOINT [Mirroring]
+    AS TCP (LISTENER_PORT = $MPORT)
+    FOR DATABASE_MIRRORING (ROLE = PARTNER, AUTHENTICATION = CERTIFICATE [cert_sql6], ENCRYPTION = REQUIRED ALGORITHM AES);
+ALTER ENDPOINT [Mirroring] STATE = STARTED;
+GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql5_login];
+GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql4_login];
+"
+
+echo "=== G: бэкап БД + журнал на principal, RESTORE NORECOVERY на mirror ==="
+rm -f "$ROOT/backup/$BAK_FILE" "$ROOT/backup/$TRN_FILE" 2>/dev/null || true
+
+"${SQLCMD_P[@]}" -Q "
+BACKUP DATABASE [LabDB] TO DISK = N'$BAK_DIR/$BAK_FILE' WITH FORMAT, INIT;
+BACKUP LOG [LabDB] TO DISK = N'$BAK_DIR/$TRN_FILE' WITH FORMAT, INIT;
+"
+
+"${SQLCMD_M[@]}" -Q "
+IF DB_ID(N'LabDB') IS NOT NULL
+BEGIN
+    IF (SELECT state FROM sys.databases WHERE name = N'LabDB') <> 1
+        ALTER DATABASE [LabDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [LabDB];
+END
+RESTORE DATABASE [LabDB]
+FROM DISK = N'$BAK_DIR/$BAK_FILE'
+WITH NORECOVERY,
+    MOVE N'LabDB' TO N'/var/opt/mssql/data/LabDB.mdf',
+    MOVE N'LabDB_log' TO N'/var/opt/mssql/data/LabDB_log.ldf';
+RESTORE LOG [LabDB]
+FROM DISK = N'$BAK_DIR/$TRN_FILE'
+WITH NORECOVERY;
+"
+
+echo "=== H: SET PARTNER (сначала mirror, затем principal) ==="
+"${SQLCMD_M[@]}" -Q "ALTER DATABASE [LabDB] SET PARTNER = N'TCP://sql5:$MPORT';"
+"${SQLCMD_P[@]}" -Q "ALTER DATABASE [LabDB] SET PARTNER = N'TCP://sql6:$MPORT';"
+
+echo "=== I: SET WITNESS на principal ==="
+"${SQLCMD_P[@]}" -Q "ALTER DATABASE [LabDB] SET WITNESS = N'TCP://sql4:$MPORT';"
+
+echo "=== Готово. Запустите validate.sh ==="

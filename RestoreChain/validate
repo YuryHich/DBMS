@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SECONDARY="compose-sql2-1"
+SA_PWD="YourStrongPassw0rd!"
+DB="LabDB"
+N1_DB="LabDB_N1"
+
+SQLCMD=(docker exec "$SECONDARY" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -h -1 -W)
+
+echo "=== Проверка ONLINE-состояния восстановленных баз ==="
+st_db=$("${SQLCMD[@]}" -Q "SET NOCOUNT ON; SELECT COALESCE(state_desc, N'MISSING') FROM sys.databases WHERE name = N'$DB';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+st_n1=$("${SQLCMD[@]}" -Q "SET NOCOUNT ON; SELECT COALESCE(state_desc, N'MISSING') FROM sys.databases WHERE name = N'$N1_DB';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+
+[[ "$st_db" == "ONLINE" ]] || { echo "Ожидалось ONLINE для $DB, получено: $st_db" >&2; exit 1; }
+[[ "$st_n1" == "ONLINE" ]] || { echo "Ожидалось ONLINE для $N1_DB, получено: $st_n1" >&2; exit 1; }
+
+echo "=== Проверка различий между актуальной базой и N-1 ==="
+pair=$("${SQLCMD[@]}" -Q "SET NOCOUNT ON;
+SELECT TOP (1)
+  CONCAT(
+    COALESCE(CAST(curr.license_number AS nvarchar(4000)), N'<NULL>'),
+    N'|',
+    COALESCE(CAST(prev.license_number AS nvarchar(4000)), N'<NULL>')
+  )
+FROM [$DB].dbo.doctor_profiles AS curr
+CROSS JOIN [$N1_DB].dbo.doctor_profiles AS prev
+WHERE curr.user_id = 2 AND prev.user_id = 2;" | tr -d '\r' | tail -n 1)
+
+[[ -n "$pair" ]] || { echo "Не удалось получить контрольные значения для сравнения." >&2; exit 1; }
+
+left_val="${pair%%|*}"
+right_val="${pair#*|}"
+if [[ "$left_val" == "$right_val" ]]; then
+  echo "Ожидалось различие между актуальной и N-1 копией, но значения совпали: '$left_val'" >&2
+  exit 1
+fi
+
+echo "OK"

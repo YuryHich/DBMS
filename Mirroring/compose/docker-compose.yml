@@ -1,0 +1,154 @@
+services:
+  sql1:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14331:1433"
+    volumes:
+      - sql1_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - lab5-network
+
+  sql2:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14332:1433"
+    volumes:
+      - sql2_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - lab5-network
+  
+  sql3:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14333:1433"
+    volumes:
+      - sql3_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - lab5-network
+
+  # sql4-sql6: fixed IPs and extra_hosts *.DOMAIN so witness resolves partners as sql5.DOMAIN.
+  sql4:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    extra_hosts:
+      - "sql5.DOMAIN:172.28.100.15"
+      - "sql6.DOMAIN:172.28.100.16"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14334:1433"
+    volumes:
+      - sql4_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      lab5-network:
+        ipv4_address: 172.28.100.14
+
+  sql5:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    extra_hosts:
+      - "sql4.DOMAIN:172.28.100.14"
+      - "sql6.DOMAIN:172.28.100.16"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14335:1433"
+    volumes:
+      - sql5_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      lab5-network:
+        ipv4_address: 172.28.100.15
+
+  sql6:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    extra_hosts:
+      - "sql4.DOMAIN:172.28.100.14"
+      - "sql5.DOMAIN:172.28.100.15"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "YourStrongPassw0rd!"
+      MSSQL_PID: "Developer"
+      MSSQL_AGENT_ENABLED: "true"
+    ports:
+      - "14336:1433"
+    volumes:
+      - sql6_data:/var/opt/mssql
+      - ./backup:/var/opt/mssql/backup
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'YourStrongPassw0rd!' -C -Q 'SELECT 1' -b -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      lab5-network:
+        ipv4_address: 172.28.100.16
+
+volumes:
+  sql1_data:
+  sql2_data:
+  sql3_data:
+  sql4_data:
+  sql5_data:
+  sql6_data:
+
+networks:
+  lab5-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.100.0/24

@@ -1,0 +1,85 @@
+# Lab 3: SQL Server Audit
+
+## Цель
+
+Настроить аудит SQL Server с записью в файл: фиксировать события входа на уровне сервера и операции с данными (SELECT/INSERT/UPDATE/DELETE) на уровне базы **`AuditDB`** для схемы **`dbo`**.
+
+## Краткая теория
+
+SQL Server Audit состоит из:
+
+- **Server Audit** — целевой канал записи (файл, журнал приложений, журнал безопасности).
+- **Server Audit Specification** — серверные события (например, входы и ошибки входа).
+- **Database Audit Specification** — события внутри конкретной базы (чтение/изменение данных, выполнение команд и т.д.).
+
+События читаются через `sys.fn_get_audit_file`.
+
+## Параметры сценария
+
+- Контейнер: `compose-sql1-1`.
+- База: `AuditDB`.
+- Схема для аудита доступа к данным: `dbo`.
+- Каталог аудита: `/audit/`.
+- Имя Server Audit: `Lab3_ServerAudit`.
+- Имя Server Audit Specification: `Lab3_ServerAuditSpec`.
+- Имя Database Audit Specification: `Lab3_DbAuditSpec`.
+
+## Предусловия
+
+1. Контейнер `compose-sql1-1` запущен.
+2. Каталог аудита смонтирован и доступен SQL Server для записи (`/audit` в контейнере).
+3. База `AuditDB` существует.
+
+## Что выполняет `script.sh`
+
+1. Создаёт или пересоздаёт `Server Audit` с записью в файл `/audit/`.
+2. Создаёт серверную спецификацию с группами:
+   - `LOGIN_CHANGE_GROUP`
+   - `FAILED_LOGIN_GROUP`
+   - `SUCCESSFUL_LOGIN_GROUP`
+3. В базе `AuditDB` создаёт `Database Audit Specification` для событий:
+   - SELECT
+   - INSERT
+   - UPDATE
+   - DELETE
+   по `SCHEMA::dbo`.
+4. Включает созданные аудит-объекты.
+5. Показывает чтение журнала через `sys.fn_get_audit_file`.
+
+## Как проверить результат
+
+1. Проверить, что аудит и спецификации включены:
+
+```sql
+SELECT name, is_state_enabled
+FROM sys.server_audits
+WHERE name = N'Lab3_ServerAudit';
+
+USE AuditDB;
+SELECT name, is_state_enabled
+FROM sys.database_audit_specifications
+WHERE name = N'Lab3_DbAuditSpec';
+```
+
+2. Выполнить тестовый SELECT/INSERT/UPDATE/DELETE и проверить, что события появились в файле аудита:
+
+```sql
+SELECT *
+FROM sys.fn_get_audit_file(
+  N'/audit/Lab3_ServerAudit_*.sqlaudit',
+  DEFAULT,
+  DEFAULT
+);
+```
+
+3. При необходимости отфильтровать события по пользователю (`session_server_principal_name`).
+
+## Типовые проблемы
+
+- Файлы аудита не создаются: нет прав записи в каталог `/audit/` или неверный mount.
+- Событий нет в журнале: аудит/спецификация созданы, но не переведены в `STATE = ON`.
+- Ошибки повторного запуска: объекты аудита с теми же именами уже существуют.
+
+## Повторный запуск
+
+Сценарий можно запускать повторно, если корректно удалять или переиспользовать существующие объекты аудита с теми же именами.

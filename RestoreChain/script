@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SECONDARY="compose-sql2-1"
+SA_PWD="YourStrongPassw0rd!"
+DB="LabDB"
+N1_DB="LabDB_N1"
+BACKUP_DIR="/var/opt/mssql/backup"
+
+FULL_BAK="$BACKUP_DIR/LabDB_full_1.bak"
+DIFF1_BAK="$BACKUP_DIR/LabDB_diff_1.bak"
+DIFF2_BAK="$BACKUP_DIR/LabDB_diff_2.bak"
+DIFF3_BAK="$BACKUP_DIR/LabDB_diff_3.bak"
+
+SQLCMD=(docker exec "$SECONDARY" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No)
+
+echo "############################################################"
+echo "# Lab4 Restore Chain on $SECONDARY"
+echo "############################################################"
+
+echo "[1/7] Проверка наличия backup-файлов..."
+for f in "$FULL_BAK" "$DIFF1_BAK" "$DIFF2_BAK" "$DIFF3_BAK"; do
+  docker exec "$SECONDARY" test -f "$f" || { echo "Не найден файл: $f" >&2; exit 1; }
+done
+
+echo "[2/7] Удаление старых БД (если существуют)..."
+"${SQLCMD[@]}" -Q "
+IF DB_ID(N'$DB') IS NOT NULL
+BEGIN
+  ALTER DATABASE [$DB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+  DROP DATABASE [$DB];
+END
+IF DB_ID(N'$N1_DB') IS NOT NULL
+BEGIN
+  ALTER DATABASE [$N1_DB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+  DROP DATABASE [$N1_DB];
+END
+GO
+"
+
+echo "[3/7] Restore актуальной БД [$DB]: full + diff1 + diff2 + diff3"
+"${SQLCMD[@]}" -Q "
+RESTORE DATABASE [$DB]
+FROM DISK = N'$FULL_BAK'
+WITH
+  MOVE N'LabDB' TO N'/var/opt/mssql/data/LabDB.mdf',
+  MOVE N'LabDB_log' TO N'/var/opt/mssql/data/LabDB_log.ldf',
+  NORECOVERY,
+  REPLACE,
+  STATS = 5;
+GO
+RESTORE DATABASE [$DB]
+FROM DISK = N'$DIFF1_BAK'
+WITH NORECOVERY, STATS = 5;
+GO
+RESTORE DATABASE [$DB]
+FROM DISK = N'$DIFF2_BAK'
+WITH NORECOVERY, STATS = 5;
+GO
+RESTORE DATABASE [$DB]
+FROM DISK = N'$DIFF3_BAK'
+WITH RECOVERY, STATS = 5;
+GO
+"
+
+echo "[4/7] Restore БД точки N-1 [$N1_DB]: full + diff1 + diff2"
+"${SQLCMD[@]}" -Q "
+RESTORE DATABASE [$N1_DB]
+FROM DISK = N'$FULL_BAK'
+WITH
+  MOVE N'LabDB' TO N'/var/opt/mssql/data/LabDB_N1.mdf',
+  MOVE N'LabDB_log' TO N'/var/opt/mssql/data/LabDB_N1_log.ldf',
+  NORECOVERY,
+  REPLACE,
+  STATS = 5;
+GO
+RESTORE DATABASE [$N1_DB]
+FROM DISK = N'$DIFF1_BAK'
+WITH NORECOVERY, STATS = 5;
+GO
+RESTORE DATABASE [$N1_DB]
+FROM DISK = N'$DIFF2_BAK'
+WITH RECOVERY, STATS = 5;
+GO
+"
+
+echo "[5/7] Проверка ONLINE-состояния баз..."
+"${SQLCMD[@]}" -Q "
+SELECT name, state_desc
+FROM sys.databases
+WHERE name IN (N'$DB', N'$N1_DB');
+GO
+"
+
+echo "[6/7] Контрольное сравнение данных между [$DB] и [$N1_DB]..."
+"${SQLCMD[@]}" -Q "
+SELECT
+  curr.license_number AS current_value,
+  prev.license_number AS n1_value
+FROM [$DB].dbo.doctor_profiles AS curr
+CROSS JOIN [$N1_DB].dbo.doctor_profiles AS prev
+WHERE curr.user_id = 2
+  AND prev.user_id = 2;
+GO
+"
+
+echo "[7/7] Restore-цепочка завершена"
+echo "OK"

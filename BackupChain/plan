@@ -1,0 +1,53 @@
+# Lab 4: Backup Chain (FULL + LOG + DIFF)
+
+## Цель
+
+Подготовить базу **`LabDB`** в режиме FULL recovery и построить учебную цепочку резервного копирования: один full backup, один log backup и три последовательных diff backup после изменений в данных.
+
+## Краткая теория
+
+Для дифференциальных копий нужна базовая полная копия (`FULL`).  
+`DIFFERENTIAL` хранит изменения с момента последнего `FULL`, а `LOG` продолжает цепочку журнала транзакций для восстановления к выбранной точке.
+
+## Параметры сценария
+
+- Primary контейнер: `compose-sql1-1`.
+- База: `LabDB`.
+- Каталог backup: `/var/opt/mssql/backup`.
+- Full backup: `LabDB_full_1.bak`.
+- Log backup: `LabDB_log_1.trn`.
+- Diff backup: `LabDB_diff_1.bak`, `LabDB_diff_2.bak`, `LabDB_diff_3.bak`.
+
+## Предусловия
+
+1. Контейнер `compose-sql1-1` запущен и доступен через `docker exec`.
+2. База `LabDB` существует на primary.
+3. Путь `/var/opt/mssql/backup` существует в контейнере и доступен на запись.
+
+## Что выполняет `script.sh`
+
+1. Переводит базу `LabDB` в `RECOVERY FULL`.
+2. Делает полный backup в `/var/opt/mssql/backup/LabDB_full_1.bak`.
+3. Делает backup журнала в `/var/opt/mssql/backup/LabDB_log_1.trn`.
+4. Выполняет 3 цикла:
+   - `SELECT` до изменения,
+   - `UPDATE`,
+   - `SELECT` после изменения,
+   - `BACKUP DATABASE ... WITH DIFFERENTIAL`.
+5. Показывает краткую историю backup-цепочки из `msdb`.
+
+## Как проверить результат
+
+1. Запустить `validate.sh` — он проверит наличие файлов full/log/diff в `/var/opt/mssql/backup`.
+2. Проверить, что в `msdb.dbo.backupset` есть типы `D`, `L`, `I` для `LabDB`.
+3. Убедиться, что `diff_1`, `diff_2`, `diff_3` имеют возрастающее время создания.
+
+## Типовые проблемы
+
+- Ошибка `Cannot open backup device`: нет прав/каталога `/var/opt/mssql/backup`.
+- Ошибка в `UPDATE`: таблица/условие не соответствуют текущей схеме БД.
+- Нет записи типа `L`: база не переведена в `FULL` recovery.
+
+## Повторный запуск
+
+Сценарий рассчитан на re-run: backup-файлы пересоздаются через `WITH INIT`, а цепочка в `msdb` сохраняет историю запусков.

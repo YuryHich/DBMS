@@ -1,0 +1,53 @@
+# Lab 6: System DB Backup Job
+
+## Цель
+
+Создать единый SQL Agent job для регулярного full backup системных баз `master`, `msdb`, `model`.
+
+## Краткая теория
+
+Системные базы критичны для восстановления экземпляра SQL Server:
+
+- `master` — логины, конфигурация, список БД;
+- `msdb` — jobs, расписания, история backup;
+- `model` — шаблон новых БД.
+
+Их резервное копирование обычно выполняют отдельным job.
+
+## Параметры сценария
+
+- Контейнер: `compose-sql1-1`.
+- Каталог backup: `/var/opt/mssql/backups`.
+- Время запуска (`HHMMSS`): `10000`.
+
+## Предусловия
+
+1. Контейнер `compose-sql1-1` запущен.
+2. SQL Server Agent включен.
+3. Путь `/var/opt/mssql/backups` доступен на запись.
+
+## Что выполняет `script.sh`
+
+1. Удаляет старый job `Backup_SystemDatabases` (если есть).
+2. Создаёт новый multi-step job:
+   - шаг backup `master`,
+   - шаг backup `msdb`,
+   - шаг backup `model`.
+3. Назначает daily schedule на `10000`.
+4. Привязывает job к локальному SQL Server Agent.
+
+## Как проверить результат
+
+1. Проверить job (Backup_SystemDatabases) и шаги в `msdb.dbo.sysjobs` / `msdb.dbo.sysjobsteps`.
+2. Запустить job вручную через `sp_start_job` (`USE msdb; EXEC sp_start_job 'Backup_SystemDatabases';`).
+3. Проверить появление файлов `master_FULL_*.bak`, `msdb_FULL_*.bak`, `model_FULL_*.bak` в `/var/opt/mssql/backups`.
+
+## Типовые проблемы
+
+- Отсутствует доступ к `/var/opt/mssql/backups`.
+- SQL Agent выключен.
+- Недостаточно прав для backup системных БД.
+
+## Повторный запуск
+
+Сценарий идемпотентен: перед созданием удаляет прежний `Backup_SystemDatabases`.

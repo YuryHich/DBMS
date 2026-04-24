@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+SQLCMD="docker exec $CONTAINER /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -No"
+
+echo "=== Validate: backup_user в db_backupoperator ==="
+out=$($SQLCMD -h -1 -W -d "LibDB" -Q "SET NOCOUNT ON;
+SELECT CAST(COUNT(*) AS varchar) FROM sys.database_role_members rm
+JOIN sys.database_principals r ON rm.role_principal_id = r.principal_id
+JOIN sys.database_principals m ON rm.member_principal_id = m.principal_id
+WHERE r.name = N'db_backupoperator' AND m.name = N'backup_user';" | tr -d '[:space:]')
+if [[ "$out" != "1" ]]; then
+  echo "Ожидался ровно один член backup_user в db_backupoperator, получено: '$out'" >&2
+  exit 1
+fi
+
+echo "=== Validate: qa_user1 только db_datareader (не db_datawriter) ==="
+out2=$($SQLCMD -h -1 -W -d "LibDB" -Q "SET NOCOUNT ON;
+SELECT CAST(COUNT(*) AS varchar) FROM sys.database_role_members rm
+JOIN sys.database_principals r ON rm.role_principal_id = r.principal_id
+JOIN sys.database_principals m ON rm.member_principal_id = m.principal_id
+WHERE m.name = N'qa_user1' AND r.name = N'db_datawriter';" | tr -d '[:space:]')
+if [[ "$out2" != "0" ]]; then
+  echo "qa_user1 не должен быть в db_datawriter на DEV, count=$out2" >&2
+  exit 1
+fi
+echo "OK"

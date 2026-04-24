@@ -1,0 +1,17 @@
+USE LabDB;
+GO
+
+BEGIN TRANSACTION;
+
+UPDATE users
+SET updated_at = SYSDATETIMEOFFSET()
+WHERE id = '1';
+
+WAITFOR DELAY '00:00:10';
+
+UPDATE users
+SET updated_at = SYSDATETIMEOFFSET()
+WHERE id = '2';
+
+COMMIT;
+GO

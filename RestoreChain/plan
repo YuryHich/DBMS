@@ -1,0 +1,84 @@
+# Lab 4: Restore Chain и точка N-1
+
+## Цель
+
+Восстановить на secondary экземпляре две копии базы из одной backup-цепочки:
+- актуальную: `full + diff1 + diff2 + diff3`;
+- предыдущую точку: `full + diff1 + diff2` (сценарий N-1).
+
+## Краткая теория
+
+Для восстановления из diff-копий всегда используется одна базовая `FULL` копия и только последняя нужная `DIFF` для целевой точки состояния.  
+Сценарий N-1 позволяет показать, как получить предыдущее состояние до последнего блока изменений.
+
+## Параметры сценария
+
+- Secondary контейнер: `compose-sql2-1`.
+- Актуальная БД: `LabDB`.
+- БД точки N-1: `LabDB_N1`.
+- Каталог backup: `/var/opt/mssql/backup`.
+- Full: `LabDB_full_1.bak`.
+- Diff: `LabDB_diff_1.bak`, `LabDB_diff_2.bak`, `LabDB_diff_3.bak`.
+- Логические имена: `LabDB`, `LabDB_log`.
+
+## Предусловия
+
+1. В `/var/opt/mssql/backup` доступны файлы full/diff, подготовленные в `backup_chain`.
+2. Secondary контейнер `compose-sql2-1` запущен.
+3. Логические имена файлов соответствуют содержимому full backup.
+
+## Что выполняет `script.sh`
+
+1. Проверяет наличие backup-файлов на secondary.
+2. Удаляет старые версии `LabDB` и `LabDB_N1` (если существуют).
+3. Восстанавливает `LabDB`: full + diff1 + diff2 + diff3 (финал с `RECOVERY`).
+4. Восстанавливает `LabDB_N1`: full + diff1 + diff2 (финал с `RECOVERY`).
+5. Выполняет контрольные SELECT для сравнения актуальной версии и N-1.
+
+## Как проверить результат
+
+1. Запустить `validate.sh` — проверяются:
+   - ONLINE-состояние обеих БД,
+   - различие контрольного значения между `LabDB` и `LabDB_N1`.
+2. Проверить вручную, что обе базы доступны и содержат контрольную запись:
+
+```sql
+SELECT name, state_desc
+FROM sys.databases
+WHERE name IN (N'LabDB', N'LabDB_N1');
+GO
+
+SELECT 'LabDB' AS db_name, license_number AS value
+FROM [LabDB].dbo.doctor_profiles
+WHERE user_id = 2;
+
+SELECT 'LabDB_N1' AS db_name, license_number AS value
+FROM [LabDB_N1].dbo.doctor_profiles
+WHERE user_id = 2;
+GO
+```
+
+3. Подтвердить, что в N-1 нет изменений из последнего diff (`LabDB_diff_3.bak`), сравнив значения в одном запросе (`comparison_result` должен быть `N1_IS_BEHIND`):
+
+```sql
+SELECT
+  curr.license_number AS current_value,
+  prev.license_number AS n1_value,
+  CASE
+    WHEN curr.license_number = prev.license_number THEN 'NO_DIFFERENCE'
+    ELSE 'N1_IS_BEHIND'
+  END AS comparison_result
+FROM [LabDB].dbo.doctor_profiles AS curr
+CROSS JOIN [LabDB_N1].dbo.doctor_profiles AS prev
+WHERE curr.user_id = 2
+  AND prev.user_id = 2;
+GO
+```
+
+## Типовые проблемы
+
+- `RESTORE ... MOVE` падает: неверные `LabDB` / `LabDB_log`.
+
+## Повторный запуск
+
+Сценарий рассчитан на повторный запуск: существующие целевые базы удаляются и создаются заново из backup-цепочки.

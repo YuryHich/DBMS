@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+
+docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No -Q "
+USE msdb;
+GO
+IF EXISTS (SELECT 1 FROM sysjobs WHERE name = N'Backup_SystemDatabases')
+  EXEC sp_delete_job @job_name = N'Backup_SystemDatabases';
+GO
+
+EXEC sp_add_job @job_name = N'Backup_SystemDatabases', @enabled = 1;
+GO
+EXEC sp_add_jobstep
+  @job_name = N'Backup_SystemDatabases',
+  @step_name = N'Backup master',
+  @subsystem = N'TSQL',
+  @command = N'
+DECLARE @ts NVARCHAR(20) = REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''');
+DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backups/master_FULL_'' + @ts + N''.bak'';
+BACKUP DATABASE master TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT;',
+  @on_success_action = 3;
+GO
+EXEC sp_add_jobstep
+  @job_name = N'Backup_SystemDatabases',
+  @step_name = N'Backup msdb',
+  @subsystem = N'TSQL',
+  @command = N'
+DECLARE @ts NVARCHAR(20) = REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''');
+DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backups/msdb_FULL_'' + @ts + N''.bak'';
+BACKUP DATABASE msdb TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT;',
+  @on_success_action = 3;
+GO
+EXEC sp_add_jobstep
+  @job_name = N'Backup_SystemDatabases',
+  @step_name = N'Backup model',
+  @subsystem = N'TSQL',
+  @command = N'
+DECLARE @ts NVARCHAR(20) = REPLACE(REPLACE(CONVERT(NVARCHAR, GETDATE(), 120), '':'', ''''), ''-'', '''');
+DECLARE @path NVARCHAR(500) = N''/var/opt/mssql/backups/model_FULL_'' + @ts + N''.bak'';
+BACKUP DATABASE model TO DISK = @path WITH COMPRESSION, CHECKSUM, INIT;',
+  @on_success_action = 1;
+GO
+EXEC sp_add_schedule
+  @schedule_name = N'Daily_10000_SystemDB',
+  @freq_type = 4,
+  @freq_interval = 1,
+  @active_start_time = 10000;
+GO
+EXEC sp_attach_schedule @job_name = N'Backup_SystemDatabases', @schedule_name = N'Daily_10000_SystemDB';
+EXEC sp_add_jobserver @job_name = N'Backup_SystemDatabases';
+GO
+"

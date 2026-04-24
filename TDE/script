@@ -1,0 +1,195 @@
+#!/bin/bash
+
+set -euo pipefail
+
+PRIMARY="compose-sql1-1"
+SECONDARY="compose-sql2-1"
+SA_PWD="YourStrongPassw0rd!"
+SQLCMD_PRIMARY="docker exec $PRIMARY /opt/mssql-tools18/bin/sqlcmd -b \
+  -S localhost -U sa -P "$SA_PWD" -C -No"
+SQLCMD_SECONDARY="docker exec $SECONDARY /opt/mssql-tools18/bin/sqlcmd -b \
+  -S localhost -U sa -P "$SA_PWD" -C -No"
+
+BAK="/backup/LibDB_TDE.bak"
+CER="/backup/TDE_Cert.cer"
+PVK="/backup/TDE_Cert.pvk"
+
+echo "#######################################################################"
+echo "# Часть 1/2: TDE и артефакты на первом экземпляре ($PRIMARY)"
+echo "#######################################################################"
+
+echo "[1/11] Сброс старого TDE (если был): выключение шифрования, DEK, сертификат"
+$SQLCMD_PRIMARY -Q "
+USE [LibDB];
+GO
+IF EXISTS (
+  SELECT 1 FROM sys.dm_database_encryption_keys
+  WHERE database_id = DB_ID(N'LibDB')
+)
+BEGIN
+  ALTER DATABASE [LibDB] SET ENCRYPTION OFF;
+END
+GO
+DECLARE @w int = 0;
+WHILE @w < 120 AND EXISTS (
+  SELECT 1 FROM sys.dm_database_encryption_keys
+  WHERE database_id = DB_ID(N'LibDB')
+    AND encryption_state NOT IN (0, 1)
+)
+BEGIN
+  WAITFOR DELAY '00:00:01';
+  SET @w = @w + 1;
+END
+GO
+USE [LibDB];
+GO
+IF EXISTS (
+  SELECT 1 FROM sys.dm_database_encryption_keys
+  WHERE database_id = DB_ID(N'LibDB')
+)
+  DROP DATABASE ENCRYPTION KEY;
+GO
+USE master;
+GO
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'TDE_Cert')
+  DROP CERTIFICATE [TDE_Cert];
+GO
+"
+
+echo "[2/11] Master Key и новый сертификат в master..."
+$SQLCMD_PRIMARY -Q "
+USE master;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.symmetric_keys WHERE name = N'##MS_DatabaseMasterKey##')
+  CREATE MASTER KEY ENCRYPTION BY PASSWORD = N'D7SA8GFJHqCIg2F0dp46SHVqS9cHdP#+';
+GO
+CREATE CERTIFICATE [TDE_Cert]
+  WITH SUBJECT = N'TDE Certificate for LibDB';
+GO
+"
+
+echo "[3/11] Database Encryption Key и включение шифрования..."
+$SQLCMD_PRIMARY -Q "
+USE [LibDB];
+GO
+CREATE DATABASE ENCRYPTION KEY
+  WITH ALGORITHM = AES_256
+  ENCRYPTION BY SERVER CERTIFICATE [TDE_Cert];
+GO
+ALTER DATABASE [LibDB] SET ENCRYPTION ON;
+GO
+DECLARE @i int = 0;
+WHILE @i < 120 AND NOT EXISTS (
+  SELECT 1 FROM sys.dm_database_encryption_keys
+  WHERE database_id = DB_ID(N'LibDB') AND encryption_state = 3
+)
+BEGIN
+  WAITFOR DELAY '00:00:01';
+  SET @i = @i + 1;
+END
+GO
+"
+
+echo "[4/11] Удаление старых .cer/.pvk в контейнере (BACKUP CERTIFICATE не перезаписывает)"
+docker exec "$PRIMARY" rm -f "$CER" "$PVK"
+
+echo "[5/11] Сжатый BACKUP DATABASE → $BAK"
+$SQLCMD_PRIMARY -Q "
+BACKUP DATABASE [LibDB]
+TO DISK = N'$BAK'
+WITH COMPRESSION, INIT, STATS = 5;
+GO
+"
+
+echo "[6/11] Экспорт сертификата → $CER , $PVK"
+$SQLCMD_PRIMARY -Q "
+USE master;
+GO
+BACKUP CERTIFICATE [TDE_Cert]
+TO FILE = N'$CER'
+WITH PRIVATE KEY (
+  FILE = N'$PVK',
+  ENCRYPTION BY PASSWORD = N'borjmz7jGh+O7zU7\$xw6mR2Fd=8SCXwG'
+);
+GO
+"
+
+echo "#######################################################################"
+echo "# Часть 2/2: восстановление на втором экземпляре ($SECONDARY)"
+echo "#######################################################################"
+
+echo "[7/11] Проверка: второй контейнер видит .bak и сертификаты в /backup"
+docker exec "$SECONDARY" test -f "$BAK" || { echo "Нет $BAK в $SECONDARY — смонтируйте общий том ./backup в оба контейнера" >&2; exit 1; }
+docker exec "$SECONDARY" test -f "$CER" || { echo "Нет $CER в $SECONDARY" >&2; exit 1; }
+docker exec "$SECONDARY" test -f "$PVK" || { echo "Нет $PVK в $SECONDARY" >&2; exit 1; }
+
+echo "[8/11] Удаление существующей БД на втором экземпляре (если есть)..."
+$SQLCMD_SECONDARY -Q "
+IF DB_ID(N'LibDB') IS NOT NULL
+BEGIN
+  ALTER DATABASE [LibDB] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+  DROP DATABASE [LibDB];
+END
+GO
+"
+
+echo "[9/11] Master Key и импорт сертификата TDE_Cert..."
+$SQLCMD_SECONDARY -Q "
+USE master;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.symmetric_keys WHERE name = N'##MS_DatabaseMasterKey##')
+  CREATE MASTER KEY ENCRYPTION BY PASSWORD = N'D7SA8GFJHqCIg2F0dp46SHVqS9cHdP#+';
+GO
+IF EXISTS (SELECT 1 FROM sys.certificates WHERE name = N'TDE_Cert')
+  DROP CERTIFICATE [TDE_Cert];
+GO
+CREATE CERTIFICATE [TDE_Cert]
+FROM FILE = N'$CER'
+WITH PRIVATE KEY (
+  FILE = N'$PVK',
+  DECRYPTION BY PASSWORD = N'borjmz7jGh+O7zU7\$xw6mR2Fd=8SCXwG'
+);
+GO
+"
+
+echo "[10/11] RESTORE DATABASE (MOVE: LibDB, LibDB_log)..."
+$SQLCMD_SECONDARY -Q "
+RESTORE DATABASE [LibDB]
+FROM DISK = N'$BAK'
+WITH
+  MOVE N'LibDB' TO N'/var/opt/mssql/data/LibDB.mdf',
+  MOVE N'LibDB_log' TO N'/var/opt/mssql/data/LibDB_log.ldf',
+  STATS = 5;
+GO
+"
+
+echo "[11/11] Логины QA и права в LibDB..."
+$SQLCMD_SECONDARY -Q "
+USE master;
+GO
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'qa_user1' AND type IN (N'S', N'U'))
+  DROP LOGIN [qa_user1];
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'qa_user2' AND type IN (N'S', N'U'))
+  DROP LOGIN [qa_user2];
+GO
+CREATE LOGIN [qa_user1] WITH PASSWORD = N'Eu+@VhdZCezfsxN7cfHoh8Sp';
+CREATE LOGIN [qa_user2] WITH PASSWORD = N'Eu+@VhdZCezfsxN7cfHoh8Sp';
+GO
+USE [LibDB];
+GO
+IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'qa_user1')
+  DROP USER [qa_user1];
+IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'qa_user2')
+  DROP USER [qa_user2];
+GO
+CREATE USER [qa_user1] FOR LOGIN [qa_user1];
+CREATE USER [qa_user2] FOR LOGIN [qa_user2];
+GO
+ALTER ROLE [db_datareader] ADD MEMBER [qa_user1];
+ALTER ROLE [db_datawriter] ADD MEMBER [qa_user1];
+ALTER ROLE [db_datareader] ADD MEMBER [qa_user2];
+ALTER ROLE [db_datawriter] ADD MEMBER [qa_user2];
+GO
+"
+
+echo "=== Готово: TDE на $PRIMARY, восстановленная БД и QA на $SECONDARY ==="

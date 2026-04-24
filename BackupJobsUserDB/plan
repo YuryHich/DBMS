@@ -1,0 +1,57 @@
+# Lab 6: User DB Backup Jobs
+
+## Цель
+
+Для базы **`LabDB`** настроить регулярные SQL Agent jobs для full, differential и log backup с параметризуемыми расписаниями.
+
+## Краткая теория
+
+Для цепочки восстановления с минимальной потерей данных обычно применяют три типа копий:
+
+1. `FULL` — базовая точка восстановления.
+2. `DIFFERENTIAL` — изменения после последнего full.
+3. `LOG` — журнал транзакций для восстановления до момента времени.
+
+`LOG` backup требует режима `RECOVERY FULL`.
+
+## Параметры сценария
+
+- Контейнер: `compose-sql1-1`.
+- База: `LabDB`.
+- Каталог backup: `/var/opt/mssql/backups`.
+- Время full backup (`HHMMSS`): `20000`.
+- Интервал differential (часы): `6`.
+- Интервал log (минуты): `15`.
+
+## Предусловия
+
+1. Контейнер `compose-sql1-1` запущен и доступен через `docker exec`.
+2. SQL Server Agent работает.
+3. База `LabDB` существует.
+4. Путь `/var/opt/mssql/backups` доступен на запись.
+
+## Что выполняет `script.sh`
+
+1. Переводит базу `LabDB` в `RECOVERY FULL`.
+2. Удаляет существующие jobs `Backup_Full_LabDB`, `Backup_Diff_LabDB`, `Backup_Log_LabDB`.
+3. Создаёт job для полного backup и daily schedule.
+4. Создаёт job для differential backup и расписание каждые `6` часов.
+5. Создаёт job для log backup и расписание каждые `15` минут.
+6. Привязывает jobs к локальному серверу SQL Server Agent.
+
+## Как проверить результат
+
+1. Проверить jobs (Backup_Full_LabDB, Backup_Diff_LabDB, Backup_Log_LabDB) в `msdb.dbo.sysjobs`.
+2. Проверить расписания в `msdb.dbo.sysschedules`.
+3. Запустить jobs вручную (`USE msdb; EXEC sp_start_job 'Backup_Full_LabDB';`, `USE msdb; EXEC sp_start_job 'Backup_Diff_LabDB';`, `USE msdb; EXEC sp_start_job 'Backup_Log_LabDB';`) и проверить появление файлов в `/var/opt/mssql/backups`.
+4. Проверить `msdb.dbo.sysjobhistory` на успешные статусы выполнения.
+
+## Типовые проблемы
+
+- SQL Agent остановлен и jobs не запускаются.
+- База в `SIMPLE` recovery, из-за чего `BACKUP LOG` завершается ошибкой.
+- Нет доступа на запись в `/var/opt/mssql/backups`.
+
+## Повторный запуск
+
+Сценарий рассчитан на re-run: старые jobs удаляются перед созданием новых.

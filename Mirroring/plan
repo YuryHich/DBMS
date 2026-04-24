@@ -1,0 +1,77 @@
+# Lab 5: Database Mirroring + Witness
+
+## Цель
+
+Настроить зеркалирование базы **`LabDB`** с witness по сертификатам между экземплярами в Docker:
+
+## Краткая теория
+
+Database Mirroring — это технология высокой доступности, где у одной базы есть:
+
+- **Principal** (основной экземпляр, принимает запись),
+- **Mirror** (резервная копия базы, синхронно/асинхронно получает журнал транзакций),
+- **Witness** (третий узел, участвующий в кворуме для автоматического failover в режиме high-safety).
+
+В этом задании используется защищённое соединение через endpoint'ы и сертификаты, что особенно важно в изолированной Docker-сети без доменной инфраструктуры. Principal и mirror обмениваются журналом транзакций, а witness помогает определить, можно ли безопасно выполнить переключение роли.
+
+| Роль | Хост в сети | Контейнер (`docker exec`) |
+|------|-------------|---------------------------|
+| Principal | `sql5` | `compose-sql5-1` |
+| Mirror | `sql6` | `compose-sql6-1` |
+| Witness | `sql4` | `compose-sql4-1` |
+
+Порт endpoint зеркалирования: **5022** (внутри сети контейнеров). Master key и пароль `.pvk` генерируются (или подставляются вручную).
+
+## Параметры сценария
+
+- Principal: контейнер `compose-sql5-1`, хост `sql5`.
+- Mirror: контейнер `compose-sql6-1`, хост `sql6`.
+- Witness: контейнер `compose-sql4-1`, хост `sql4`.
+- База: `LabDB`.
+- Endpoint порт: `5022`.
+- Каталог обмена файлами: `/var/opt/mssql/backup`.
+- Файлы бэкапа для подготовки mirror: `LabDB_mirror.bak`, `LabDB_mirror.trn`.
+- Логические имена для `RESTORE ... MOVE`: `LabDB`, `LabDB_log`.
+
+## Предусловия
+
+1. Все три экземпляра SQL Server запущены и доступны друг другу по hostnames.
+2. Для Docker-сети настроены корректные DNS/`extra_hosts`; при необходимости заданы статические IP.
+3. Общий том (`./backup` на хосте) смонтирован в `/var/opt/mssql/backup` во всех контейнерах.
+4. На principal существует база `LabDB`.
+5. Есть права на создание endpoint, сертификатов, логинов и выполнение backup/restore.
+
+## Дополнительно (compose)
+
+Для witness в Docker часто нужны **статические IP** и **`extra_hosts`** (`sql5.DOMAIN`, `sql6.DOMAIN`), иначе `SET WITNESS` может дать ошибки **1456** / **11001**.
+
+Общий том **`./backup`** на хосте смонтирован в **`/var/opt/mssql/backup`** — там появляются `.cer`/`.pvk` и файлы `LabDB_mirror.bak` / `LabDB_mirror.trn`.
+
+## Что выполняет `script.sh`
+
+1. **A** — principal: master key, сертификат `cert_sql5`, экспорт в backup.
+2. **B1** — mirror: свой сертификат, экспорт, импорт сертификата principal, логин партнёра.
+3. **C** — witness: свой сертификат, импорт principal/mirror, endpoint `ROLE = WITNESS`.
+4. **B2** — mirror: импорт сертификата witness, логин witness.
+5. **D** — principal: импорт сертификатов mirror и witness.
+6. **E / F** — endpoint `PARTNER` на principal и mirror, `GRANT CONNECT` логинам партнёров и witness.
+7. **G** — на principal: `BACKUP DATABASE` + `BACKUP LOG`; на mirror: `RESTORE ... NORECOVERY` с `MOVE` логических имён **`LabDB`** / **`LabDB_log`** в `/var/opt/mssql/data/LabDB.mdf` и `_log.ldf`.
+8. **H** — сначала на mirror: `SET PARTNER = 'TCP://sql5:5022'`, затем на principal: `SET PARTNER = 'TCP://sql6:5022'`.
+9. **I** — на principal: `SET WITNESS = 'TCP://sql4:5022'`.
+
+## Как проверить результат
+
+- На principal: `SELECT * FROM sys.database_mirroring;` — `PRINCIPAL`, `SYNCHRONIZED` (или кратковременно `SYNCHRONIZING`), witness `CONNECTED`.
+- На mirror: `MIRROR`.
+- На witness: `SELECT * FROM sys.database_mirroring_witnesses;` — строка по базе `LabDB`.
+
+## Типовые проблемы
+
+- Ошибки `1456` / `11001` при `SET WITNESS`: проблемы резолвинга имён или сетевой связности в Docker.
+- Ошибки `BACKUP CERTIFICATE`: одноимённые `.cer/.pvk` уже существуют в общем каталоге.
+- Ошибки `RESTORE ... MOVE`: неверные `LabDB` / `LabDB_log`.
+- `SET PARTNER` не переходит в `SYNCHRONIZED`: endpoint не запущены, нет `GRANT CONNECT`, либо несогласованные сертификаты/логины.
+
+## Повторный запуск
+
+Перед новым `BACKUP CERTIFICATE` удалите старые `.cer`/`.pvk` в `./backup` для используемых имён хостов — SQL Server не перезаписывает файлы. Сгенерированный `script.sh` удаляет их в начале.

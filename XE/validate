@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+SQLCMD="docker exec $CONTAINER /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -No"
+
+echo "=== Validate: сессия Lab3_XE_Session существует ==="
+out=$($SQLCMD -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.server_event_sessions WHERE name = N'Lab3_XE_Session';" | tr -d '[:space:]')
+if [[ "$out" != "1" ]]; then
+  echo "Ожидалась одна сессия, получено: '$out'" >&2
+  exit 1
+fi
+echo "OK"

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+PRINCIPAL="compose-sql5-1"
+MIRROR="compose-sql6-1"
+WITNESS="compose-sql4-1"
+SA_PWD="YourStrongPassw0rd!"
+DB="LabDB"
+
+SQLCMD_P=(docker exec "$PRINCIPAL" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -h -1 -W)
+SQLCMD_M=(docker exec "$MIRROR" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -h -1 -W)
+SQLCMD_W=(docker exec "$WITNESS" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -h -1 -W)
+
+echo "=== Principal: роль, состояние, witness ==="
+out_p=$("${SQLCMD_P[@]}" -Q "SET NOCOUNT ON;
+SELECT CONCAT(mirroring_role_desc, N'|', mirroring_state_desc, N'|', ISNULL(mirroring_witness_state_desc, N''))
+FROM sys.database_mirroring WHERE database_id = DB_ID(N'LabDB');" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+if [[ "$out_p" != *"PRINCIPAL"* ]]; then
+  echo "Ожидалась роль PRINCIPAL на principal, получено: '$out_p'" >&2
+  exit 1
+fi
+if [[ "$out_p" != *"SYNCHRONIZED"* ]] && [[ "$out_p" != *"SYNCHRONIZING"* ]]; then
+  echo "Ожидалось SYNCHRONIZED или SYNCHRONIZING, получено: '$out_p'" >&2
+  exit 1
+fi
+if [[ "$out_p" != *"CONNECTED"* ]]; then
+  echo "Ожидался witness CONNECTED на principal, получено: '$out_p'" >&2
+  exit 1
+fi
+
+echo "=== Mirror: роль MIRROR ==="
+out_m=$("${SQLCMD_M[@]}" -Q "SET NOCOUNT ON;
+SELECT mirroring_role_desc FROM sys.database_mirroring WHERE database_id = DB_ID(N'LabDB');" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+if [[ "$out_m" != "MIRROR" ]]; then
+  echo "Ожидалось MIRROR на mirror, получено: '$out_m'" >&2
+  exit 1
+fi
+
+echo "=== Mirror: база в sys.databases (при зеркале обычно RESTORING, не ONLINE) ==="
+st_m=$("${SQLCMD_M[@]}" -Q "SET NOCOUNT ON;
+SELECT COALESCE(state_desc, N'MISSING') FROM sys.databases WHERE name = N'LabDB';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+if [[ "$st_m" == "MISSING" ]] || [[ -z "$st_m" ]]; then
+  echo "На mirror нет базы LabDB в sys.databases." >&2
+  exit 1
+fi
+if [[ "$st_m" != "RESTORING" ]]; then
+  echo "Предупреждение: на зеркале state_desc='$st_m' (ожидается RESTORING при активном зеркале)." >&2
+fi
+
+echo "=== Witness: sys.database_mirroring_witnesses ==="
+cnt=$("${SQLCMD_W[@]}" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(10)) FROM sys.database_mirroring_witnesses WHERE database_name = N'LabDB';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+if [[ "$cnt" != "1" ]]; then
+  echo "Ожидалась 1 строка witness для БД $DB, count=$cnt" >&2
+  exit 1
+fi
+
+echo "OK"

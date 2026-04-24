@@ -1,0 +1,73 @@
+# Lab 5: Transactional Replication (Push)
+
+## Цель
+
+Настроить транзакционную репликацию из базы **`LabDB`** на publisher в базу **`LabDB`** на subscriber в режиме **push**, чтобы изменения в таблице-статье автоматически доставлялись подписчику.
+
+## Краткая теория
+
+Transactional Replication в SQL Server использует три роли:
+
+- **Publisher** — источник изменений.
+- **Distributor** — хранит и маршрутизирует транзакции репликации.
+- **Subscriber** — получает и применяет изменения.
+
+В push-модели агент распространения запускается на стороне publisher/distributor и сам отправляет изменения на subscriber.
+
+## Топология и параметры
+
+- **Publisher + Distributor:** контейнер `compose-sql1-1`. В метаданных репликации используется **`@@SERVERNAME`** этого экземпляра (не обязательно совпадает с именем сервиса в compose).
+- **Subscriber:** контейнер `compose-sql3-1`. Для `sp_addsubscription` берётся **`@@SERVERNAME`** subscriber (скрипт читает его через `sqlcmd`).
+- **Публикуемая база:** `LabDB`.
+- **Distribution DB:** `distribution`.
+- **Публикация:** `UsersPublication`.
+- **Статья публикации:** таблица `[dbo].[Authors]`.
+- **Каталоги distributor:** `/var/opt/mssql/data` и `/var/opt/mssql/data`.
+
+## Предусловия
+
+1. Экземпляры видят друг друга по тем именам, под которыми SQL Server зарегистрирован в репликации (`@@SERVERNAME`). В Docker без `hostname:` у контейнера это часто id контейнера — скрипт не подставляет вручную `sql1`/`sql3`, а синхронизируется с `@@SERVERNAME`.
+2. Таблица `[dbo].[Authors]` существует на publisher.
+3. SQL Server Agent запущен (минимум на publisher/distributor).
+4. На subscriber есть доступ для создания базы `LabDB` (если её ещё нет).
+
+## Что выполняет `script.sh`
+
+1. Проверяет, что статья `[dbo].[Authors]` существует на publisher.
+2. Если distributor ещё не настроен, создаёт его (`sp_adddistributor` / `sp_adddistributiondb`), передавая в `@distributor` и `@publisher` значение **`@@SERVERNAME`** на publisher.
+3. Если publisher не зарегистрирован у distributor, выполняет `sp_adddistpublisher` с `@publisher = @@SERVERNAME`.
+4. Включает базу `LabDB` для публикации через `sp_replicationdboption`.
+5. Если публикации `UsersPublication` ещё нет, создаёт:
+   - публикацию (`sp_addpublication`)
+   - статью (`sp_addarticle`)
+   - snapshot-job (`sp_addpublication_snapshot`).
+6. На subscriber создаёт базу `LabDB`, если она отсутствует.
+7. Создаёт push-подписку и агент (**в контексте публикуемой базы** `LabDB`):
+   - `sp_addsubscription`
+   - `sp_addpushsubscription_agent`.
+8. Запускает инициализационный snapshot: `sp_startpublication_snapshot` (также из базы `LabDB`).
+
+## Как проверить результат
+
+1. Дождаться успешного завершения snapshot-агента.
+2. Запустить `validate.sh` (сравнение `COUNT(*)` между publisher и subscriber).
+3. Выполнить ручную проверку на subscriber:
+
+```sql
+USE LabDB;
+SELECT * FROM [dbo].[Authors];
+```
+
+4. Добавить/обновить строку на publisher и убедиться, что изменение доходит на subscriber.
+
+## Типовые проблемы
+
+- **Snapshot не стартует:** не запущен SQL Server Agent.
+- **Msg 18483 (`distributor_admin` / remote login):** раньше возникало, если в `sp_adddistributor` передавали имя вроде `sql1`, а фактический `@@SERVERNAME` — другое (например, id контейнера). Скрипт теперь использует `@@SERVERNAME` для publisher/distributor.
+- **Msg 14013 («database is not enabled for publication»):** `sp_addsubscription` вызван не из публикуемой БД (нужен `USE LabDB` / `sqlcmd -d LabDB`).
+- **Подписка не создаётся:** subscriber недоступен по сети с publisher или имя в подписке не совпадает с `@@SERVERNAME` на subscriber.
+- **Конфликты при повторной настройке:** публикация/подписка уже существует в системных таблицах репликации.
+
+## Повторный запуск
+
+Если репликация уже была настроена, корректно удалите публикацию и подписку штатными процедурами SQL Server либо используйте чистые контейнеры/тома.

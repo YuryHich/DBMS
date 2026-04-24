@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+
+docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No -Q "
+SELECT COUNT(*) AS cnt
+FROM msdb.dbo.sysjobs
+WHERE name = N'Integrity_Check_LabDB';
+GO
+"

@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+
+PRIMARY="compose-sql1-1"
+SECONDARY="compose-sql2-1"
+SA_PWD="YourStrongPassw0rd!"
+SQLCMD_P="docker exec $PRIMARY /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -No"
+SQLCMD_S="docker exec $SECONDARY /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -No"
+
+echo "=== Validate (экз. 1): LibDB is_encrypted = 1 ==="
+out=$($SQLCMD_P -h -1 -W -Q "SET NOCOUNT ON; SELECT CAST(is_encrypted AS varchar) FROM sys.databases WHERE name = N'LibDB';" | tr -d '[:space:]')
+if [[ "$out" != "1" ]]; then
+  echo "Ожидалось is_encrypted=1 на первом экземпляре, получено: '$out'" >&2
+  exit 1
+fi
+
+echo "=== Validate (экз. 1): encryption_state = 3 ==="
+out2=$($SQLCMD_P -h -1 -W -Q "SET NOCOUNT ON; SELECT CAST(encryption_state AS varchar) FROM sys.dm_database_encryption_keys WHERE database_id = DB_ID(N'LibDB');" | tr -d '[:space:]')
+if [[ "$out2" != "3" ]]; then
+  echo "Ожидалось encryption_state=3, получено: '$out2'" >&2
+  exit 1
+fi
+
+echo "=== Validate (экз. 2): БД LibDB существует и ONLINE ==="
+out3=$($SQLCMD_S -h -1 -W -Q "SET NOCOUNT ON;
+SELECT CASE WHEN DB_ID(N'LibDB') IS NULL THEN N'MISSING'
+  ELSE COALESCE(CAST(DATABASEPROPERTYEX(N'LibDB', 'Status') AS nvarchar(128)), N'NULL') END;" | tr -d '[:space:]')
+if [[ "$out3" != "ONLINE" ]]; then
+  echo "Ожидался ONLINE на втором экземпляре, получено: '$out3' (если MISSING — RESTORE не выполнился)" >&2
+  exit 1
+fi
+
+echo "=== Validate (экз. 2): qa_user1 в db_datawriter ==="
+out4=$($SQLCMD_S -h -1 -W -d "LibDB" -Q "SET NOCOUNT ON;
+SELECT CAST(COUNT(*) AS varchar) FROM sys.database_role_members rm
+JOIN sys.database_principals r ON rm.role_principal_id = r.principal_id
+JOIN sys.database_principals m ON rm.member_principal_id = m.principal_id
+WHERE r.name = N'db_datawriter' AND m.name = N'qa_user1';" | tr -d '[:space:]')
+if [[ "$out4" != "1" ]]; then
+  echo "Ожидался qa_user1 в db_datawriter, count=$out4" >&2
+  exit 1
+fi
+echo "OK"

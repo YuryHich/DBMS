@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PUB="compose-sql1-1"
+SUB="compose-sql3-1"
+SA="YourStrongPassw0rd!"
+DB="LabDB"
+ARTSCH="dbo"
+ART="Authors"
+
+SQLCMD_P=(docker exec "$PUB" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -h -1 -W)
+SQLCMD_S=(docker exec "$SUB" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -h -1 -W)
+
+echo "=== Ожидание применения snapshot (до 90 с) ==="
+for i in $(seq 1 18); do
+  c_sub=$("${SQLCMD_S[@]}" -d "$DB" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(20)) FROM [${ARTSCH}].[${ART}];" 2>/dev/null | tr -d '\r' | tail -n 1 | tr -d '[:space:]' || echo "0")
+  c_pub=$("${SQLCMD_P[@]}" -d "$DB" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(20)) FROM [${ARTSCH}].[${ART}];" 2>/dev/null | tr -d '\r' | tail -n 1 | tr -d '[:space:]' || echo "0")
+  if [[ "$c_sub" =~ ^[0-9]+$ ]] && [[ "$c_pub" =~ ^[0-9]+$ ]] && [[ "$c_sub" -eq "$c_pub" ]] && [[ "$c_sub" -gt 0 ]]; then
+    echo "Строк на publisher=$c_pub, subscriber=$c_sub"
+    echo "OK"
+    exit 0
+  fi
+  sleep 5
+done
+
+echo "За отведённое время counts не совпали или таблица пуста (pub=$c_pub sub=$c_sub). Проверьте snapshot-агент вручную." >&2
+exit 1

@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PRIMARY="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+DB="LabDB"
+BACKUP_DIR="/var/opt/mssql/backup"
+
+FULL_BAK="$BACKUP_DIR/LabDB_full_1.bak"
+LOG_TRN="$BACKUP_DIR/LabDB_log_1.trn"
+DIFF1_BAK="$BACKUP_DIR/LabDB_diff_1.bak"
+DIFF2_BAK="$BACKUP_DIR/LabDB_diff_2.bak"
+DIFF3_BAK="$BACKUP_DIR/LabDB_diff_3.bak"
+
+SQLCMD=(docker exec "$PRIMARY" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No)
+
+echo "############################################################"
+echo "# Lab4 Backup Chain on $PRIMARY"
+echo "############################################################"
+
+echo "[1/8] Перевод базы [$DB] в FULL recovery..."
+"${SQLCMD[@]}" -Q "
+ALTER DATABASE [$DB] SET RECOVERY FULL;
+GO
+"
+
+echo "[2/8] FULL backup -> $FULL_BAK"
+"${SQLCMD[@]}" -Q "
+BACKUP DATABASE [$DB]
+TO DISK = N'$FULL_BAK'
+WITH INIT, COMPRESSION, STATS = 5;
+GO
+"
+
+echo "[3/8] LOG backup -> $LOG_TRN"
+"${SQLCMD[@]}" -Q "
+BACKUP LOG [$DB]
+TO DISK = N'$LOG_TRN'
+WITH INIT, COMPRESSION, STATS = 5;
+GO
+"
+
+echo "[4/8] Цикл 1: изменения + diff_1"
+"${SQLCMD[@]}" -Q "
+USE [$DB];
+GO
+SELECT * FROM users WHERE email = 'admin@labdb.by';
+GO
+UPDATE users SET first_name = N'Администратор' WHERE email = 'admin@labdb.by';
+GO
+SELECT * FROM users WHERE email = 'admin@labdb.by';
+GO
+BACKUP DATABASE [$DB]
+TO DISK = N'$DIFF1_BAK'
+WITH DIFFERENTIAL, INIT, COMPRESSION, STATS = 5;
+GO
+"
+
+echo "[5/8] Цикл 2: изменения + diff_2"
+"${SQLCMD[@]}" -Q "
+USE [$DB];
+GO
+SELECT * FROM institutions WHERE type = 'clinic';
+GO
+UPDATE institutions SET address = N'ул. Жукова 18, Минск' WHERE type = 'clinic';
+GO
+SELECT * FROM institutions WHERE type = 'clinic';
+GO
+BACKUP DATABASE [$DB]
+TO DISK = N'$DIFF2_BAK'
+WITH DIFFERENTIAL, INIT, COMPRESSION, STATS = 5;
+GO
+"
+
+echo "[6/8] Цикл 3: изменения + diff_3"
+"${SQLCMD[@]}" -Q "
+USE [$DB];
+GO
+SELECT * FROM doctor_profiles WHERE user_id = 2;
+GO
+UPDATE doctor_profiles SET license_number = 'LIC-432100' WHERE user_id = 2;
+GO
+SELECT * FROM doctor_profiles WHERE user_id = 2;
+GO
+BACKUP DATABASE [$DB]
+TO DISK = N'$DIFF3_BAK'
+WITH DIFFERENTIAL, INIT, COMPRESSION, STATS = 5;
+GO
+"
+
+echo "[7/8] Проверка файлов backup внутри контейнера..."
+docker exec "$PRIMARY" test -f "$FULL_BAK" || { echo "Не найден $FULL_BAK" >&2; exit 1; }
+docker exec "$PRIMARY" test -f "$LOG_TRN" || { echo "Не найден $LOG_TRN" >&2; exit 1; }
+docker exec "$PRIMARY" test -f "$DIFF1_BAK" || { echo "Не найден $DIFF1_BAK" >&2; exit 1; }
+docker exec "$PRIMARY" test -f "$DIFF2_BAK" || { echo "Не найден $DIFF2_BAK" >&2; exit 1; }
+docker exec "$PRIMARY" test -f "$DIFF3_BAK" || { echo "Не найден $DIFF3_BAK" >&2; exit 1; }
+
+echo "[8/8] История backup по базе [$DB] (TOP 10):"
+"${SQLCMD[@]}" -Q "
+SELECT TOP (10)
+  bs.database_name,
+  bs.type,
+  bs.backup_start_date,
+  bm.physical_device_name
+FROM msdb.dbo.backupset bs
+JOIN msdb.dbo.backupmediafamily bm ON bs.media_set_id = bm.media_set_id
+WHERE bs.database_name = N'$DB'
+ORDER BY bs.backup_start_date DESC;
+GO
+"
+
+echo "OK"

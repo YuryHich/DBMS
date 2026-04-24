@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+BACKUP_DIR="/var/opt/mssql/backup"
+MASTER_BAK="$BACKUP_DIR/master_full_1.bak"
+LOGIN_NAME="lab4_test_login"
+LOGIN_PWD="Strong@Pass2"
+PERFORM_RESTORE="true"
+SINGLE_USER_CONTAINER="lab4-single-user"
+
+SQLCMD=(docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No)
+
+wait_for_sql_ready() {
+  local container_name="$1"
+  local password="$2"
+  local attempts="${3:-30}"
+  local sleep_sec="${4:-2}"
+  local i
+  for ((i=1; i<=attempts; i++)); do
+    if docker exec "$container_name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$password" -C -Q "SELECT 1" -b -o /dev/null >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "$sleep_sec"
+  done
+  return 1
+}
+
+echo "############################################################"
+echo "# Lab4 Master Recovery on $CONTAINER"
+echo "############################################################"
+
+echo "[1/5] Backup master -> $MASTER_BAK"
+"${SQLCMD[@]}" -Q "
+BACKUP DATABASE master
+TO DISK = N'$MASTER_BAK'
+WITH INIT, COMPRESSION, STATS = 5;
+GO
+"
+
+echo "[2/5] Проверка файла backup..."
+docker exec "$CONTAINER" test -f "$MASTER_BAK" || { echo "Не найден backup: $MASTER_BAK" >&2; exit 1; }
+
+echo "[3/5] Создание тестового login после backup..."
+"${SQLCMD[@]}" -Q "
+USE master;
+GO
+IF EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$LOGIN_NAME')
+  DROP LOGIN [$LOGIN_NAME];
+GO
+CREATE LOGIN [$LOGIN_NAME] WITH PASSWORD = N'$LOGIN_PWD';
+GO
+SELECT name, type_desc FROM sys.server_principals WHERE name = N'$LOGIN_NAME';
+GO
+"
+
+echo "[4/5] Режим perform_restore=$PERFORM_RESTORE"
+if [[ "$PERFORM_RESTORE" != "true" ]]; then
+  cat <<EOF
+Restore master пропущен (безопасный режим).
+Для ручного запуска restore в single-user используйте:
+
+# Важно: пароль SA должен совпадать с тем, что уже сохранён в volume
+# основного контейнера. Параметр MSSQL_SA_PASSWORD при docker run не меняет
+# существующий пароль master в инициализированном томе.
+# Если в логах single-user контейнера видно:
+#   Error: 18456, State: 8
+#   Login failed for user 'sa'. Reason: Password did not match...
+# это означает неверный текущий пароль SA в volume, а не проблему
+# с командой RESTORE.
+
+docker stop $CONTAINER
+docker run -d --rm --name $SINGLE_USER_CONTAINER \
+  -e ACCEPT_EULA=Y \
+  -e MSSQL_SA_PASSWORD='$SA_PWD' \
+  -e MSSQL_PID=Developer \
+  --volumes-from $CONTAINER \
+  mcr.microsoft.com/mssql/server:2022-latest \
+  /opt/mssql/bin/sqlservr -mSQLCMD
+
+И затем:
+until docker exec $SINGLE_USER_CONTAINER /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P '$SA_PWD' -C -Q "SELECT 1" -b -o /dev/null >/dev/null 2>&1; do sleep 2; done
+
+docker exec -i $SINGLE_USER_CONTAINER /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P '$SA_PWD' -C <<'SQL'
+RESTORE DATABASE master
+FROM DISK = N'$MASTER_BAK'
+WITH REPLACE, STATS = 5;
+GO
+SQL
+
+А также: docker start $CONTAINER 
+EOF
+  echo "[5/5] Подготовка backup+login завершена"
+  echo "OK"
+  exit 0
+fi
+
+echo "[5/5] Автоматизированная демонстрация restore master (single-user)..."
+docker stop "$CONTAINER"
+
+docker run -d --rm --name "$SINGLE_USER_CONTAINER" \
+  -e ACCEPT_EULA=Y \
+  -e MSSQL_SA_PASSWORD="$SA_PWD" \
+  -e MSSQL_PID=Developer \
+  --volumes-from "$CONTAINER" \
+  mcr.microsoft.com/mssql/server:2022-latest \
+  /opt/mssql/bin/sqlservr -mSQLCMD
+
+if ! wait_for_sql_ready "$SINGLE_USER_CONTAINER" "$SA_PWD" 30 2; then
+  echo "Single-user контейнер не готов или текущий SA-пароль в volume не совпадает со значением sa_password: $SINGLE_USER_CONTAINER" >&2
+  docker logs --tail 50 "$SINGLE_USER_CONTAINER" || true
+  exit 1
+fi
+
+docker exec "$SINGLE_USER_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -Q "
+RESTORE DATABASE master
+FROM DISK = N'$MASTER_BAK'
+WITH REPLACE, STATS = 5;
+GO
+"
+
+docker stop "$SINGLE_USER_CONTAINER" || true
+
+echo "Restore-команда выполнена. Поднимите основной контейнер обратно:"
+echo "docker start $CONTAINER"
+echo "OK"

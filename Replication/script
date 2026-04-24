@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+
+
+
+set -euo pipefail
+set +H
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+PUB="compose-sql1-1"
+SUB="compose-sql3-1"
+SA="YourStrongPassw0rd!"
+DB="LabDB"
+PUBNAME="UsersPublication"
+PUBDESC="Transactional publication (auto)"
+ARTSCH="dbo"
+ART="Authors"
+DISTDB="distribution"
+DATA="/var/opt/mssql/data"
+LOGD="/var/opt/mssql/data"
+
+SQLCMD_P=(docker exec "$PUB" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -b)
+SQLCMD_S=(docker exec "$SUB" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -b)
+
+wait_sql() {
+  local n=0 ctn="$1"
+  while ! docker exec "$ctn" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA" -C -Q "SELECT 1" -b -o /dev/null 2>/dev/null; do
+    n=$((n + 1))
+    if [[ $n -gt 60 ]]; then echo "Timeout: $ctn"; exit 1; fi
+    sleep 2
+  done
+}
+
+echo "=== Ожидание SQL Server (publisher, subscriber) ==="
+wait_sql "$PUB"
+wait_sql "$SUB"
+
+# Имена для sp_adddistributor / sp_adddistpublisher / подписки должны совпадать с @@SERVERNAME
+# на соответствующем экземпляре. В Docker без hostname: часто это id контейнера, а не sql1/sql3.
+echo "=== Subscriber: @@SERVERNAME (для sp_addsubscription) ==="
+SHOST=$("${SQLCMD_S[@]}" -h -1 -W -Q "SET NOCOUNT ON; SELECT @@SERVERNAME;" | tail -1 | tr -d '\r' | xargs)
+if [[ -z "$SHOST" ]]; then echo "Не удалось прочитать @@SERVERNAME subscriber"; exit 1; fi
+echo "SHOST=$SHOST"
+
+echo "=== Publisher: проверка таблицы-статьи ==="
+"${SQLCMD_P[@]}" -d "$DB" -Q "
+IF OBJECT_ID(N'[dbo].[Authors]', N'U') IS NULL
+BEGIN
+  RAISERROR(N'Таблица [dbo].[Authors] не найдена в базе LabDB', 16, 1);
+END
+"
+
+echo "=== Publisher: distributor и distribution ==="
+"${SQLCMD_P[@]}" -Q "
+USE master;
+DECLARE @pub sysname = @@SERVERNAME;
+IF (SELECT ISNULL(CONVERT(int, SERVERPROPERTY(N'IsDistributor')), 0)) = 0
+BEGIN
+  EXEC sp_adddistributor @distributor = @pub, @password = N'YourStrongPassw0rd!';
+  EXEC sp_adddistributiondb
+    @database = N'distribution',
+    @data_folder = N'$DATA',
+    @log_folder = N'$LOGD',
+    @log_file_size = 2,
+    @min_distretention = 0,
+    @max_distretention = 72,
+    @history_retention = 48,
+    @security_mode = 1;
+END
+IF NOT EXISTS (
+  SELECT 1 FROM msdb.dbo.MSdistpublishers WHERE UPPER(name) = UPPER(@pub))
+BEGIN
+  EXEC sp_adddistpublisher
+    @publisher = @pub,
+    @distribution_db = N'distribution',
+    @security_mode = 1,
+    @login = N'sa',
+    @password = N'YourStrongPassw0rd!',
+    @working_directory = N'$DATA',
+    @trusted = N'false';
+END
+"
+
+echo "=== Publisher: replicationdboption publish ==="
+"${SQLCMD_P[@]}" -Q "
+EXEC sp_replicationdboption
+  @dbname = N'LabDB',
+  @optname = N'publish',
+  @value = N'true';
+"
+
+echo "=== Publisher: публикация, статья, snapshot ==="
+"${SQLCMD_P[@]}" -d "$DB" -Q "
+IF NOT EXISTS (SELECT 1 FROM dbo.syspublications WHERE name = N'UsersPublication')
+BEGIN
+  EXEC sp_addpublication
+    @publication = N'UsersPublication',
+    @description = N'Transactional publication (auto)',
+    @sync_method = N'concurrent',
+    @retention = 0,
+    @allow_push = N'true',
+    @allow_pull = N'true',
+    @allow_anonymous = N'false',
+    @enabled_for_internet = N'false',
+    @snapshot_in_defaultfolder = N'true',
+    @repl_freq = N'continuous',
+    @status = N'active',
+    @independent_agent = N'true';
+  EXEC sp_addarticle
+    @publication = N'UsersPublication',
+    @article = N'Authors',
+    @source_owner = N'dbo',
+    @source_object = N'Authors',
+    @type = N'logbased',
+    @pre_creation_cmd = N'drop',
+    @schema_option = 0x000000000803509F,
+    @identityrangemanagementoption = N'manual',
+    @destination_table = N'Authors',
+    @destination_owner = N'dbo',
+    @vertical_partition = N'false';
+  EXEC sp_addpublication_snapshot
+    @publication = N'UsersPublication',
+    @frequency_type = 1,
+    @frequency_interval = 1,
+    @publisher_security_mode = 0,
+    @publisher_login = N'sa',
+    @publisher_password = N'YourStrongPassw0rd!';
+END
+"
+
+echo "=== Subscriber: CREATE DATABASE (если нет) ==="
+"${SQLCMD_S[@]}" -Q "
+IF DB_ID(N'LabDB') IS NULL
+  CREATE DATABASE [LabDB];
+"
+
+echo "=== Publisher: push subscription и snapshot ==="
+# sp_addsubscription / sp_addpushsubscription_agent / sp_startpublication_snapshot — в контексте публикуемой БД
+"${SQLCMD_P[@]}" -d "$DB" -Q "
+EXEC sp_addsubscription
+  @publication = N'UsersPublication',
+  @subscriber = N'$SHOST',
+  @destination_db = N'LabDB',
+  @subscription_type = N'Push',
+  @sync_type = N'automatic',
+  @article = N'all',
+  @update_mode = N'read only',
+  @subscriber_type = 0;
+EXEC sp_addpushsubscription_agent
+  @publication = N'UsersPublication',
+  @subscriber = N'$SHOST',
+  @subscriber_db = N'LabDB',
+  @subscriber_security_mode = 0,
+  @subscriber_login = N'sa',
+  @subscriber_password = N'YourStrongPassw0rd!',
+  @frequency_type = 64;
+EXEC sp_startpublication_snapshot @publication = N'UsersPublication';
+"
+
+echo "=== Готово. Дождитесь завершения snapshot-агента; затем validate.sh ==="

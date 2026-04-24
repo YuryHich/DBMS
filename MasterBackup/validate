@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONTAINER="compose-sql1-1"
+SA_PWD="YourStrongPassw0rd!"
+BACKUP_FILE="/var/opt/mssql/backup/master_full_1.bak"
+LOGIN_NAME="lab4_test_login"
+PERFORM_RESTORE="true"
+
+SQLCMD=(docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PWD" -C -h -1 -W)
+
+echo "=== Проверка backup master ==="
+docker exec "$CONTAINER" test -f "$BACKUP_FILE" || { echo "Файл backup master не найден: $BACKUP_FILE" >&2; exit 1; }
+
+echo "=== Проверка состояния логина после сценария ==="
+cnt=$("${SQLCMD[@]}" -Q "SET NOCOUNT ON; SELECT CAST(COUNT(*) AS varchar(10)) FROM master.sys.server_principals WHERE name = N'$LOGIN_NAME';" | tr -d '\r' | tail -n 1 | tr -d '[:space:]')
+
+if [[ "$PERFORM_RESTORE" == "true" ]]; then
+  [[ "$cnt" == "0" ]] || { echo "После restore master логин '$LOGIN_NAME' должен отсутствовать (count=0), получено: $cnt" >&2; exit 1; }
+else
+  [[ "$cnt" == "1" ]] || { echo "В режиме подготовки ожидается существующий login '$LOGIN_NAME' (count=1), получено: $cnt" >&2; exit 1; }
+fi
+
+echo "OK"

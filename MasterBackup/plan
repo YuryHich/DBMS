@@ -1,0 +1,51 @@
+# Lab 4: Backup/Restore master (single-user)
+
+## Цель
+
+Сделать резервную копию системной базы `master`, создать контрольный login после backup и продемонстрировать (опционально), что после restore master созданный login исчезает.
+
+## Краткая теория
+
+База `master` хранит серверные объекты (логины, endpoints, конфигурации).  
+`RESTORE DATABASE master` выполняется только в single-user режиме и приводит к перезапуску экземпляра.
+
+## Параметры сценария
+
+- Контейнер: `compose-sql1-1`.
+- Backup-каталог: `/var/opt/mssql/backup`.
+- Файл backup: `master_full_1.bak`.
+- Тестовый login: `lab4_test_login`.
+- Режим restore: `perform_restore=true`.
+
+## Предусловия
+
+1. Контейнер `compose-sql1-1` запущен и доступен.
+2. Есть права `sysadmin` (SA).
+3. Для restore-режима есть доступ к Docker Engine и корректные volume/path параметры.
+
+## Что выполняет `script.sh`
+
+1. Делает `BACKUP DATABASE master` в `/var/opt/mssql/backup/master_full_1.bak`.
+2. Создаёт (или пересоздаёт) login `lab4_test_login` после backup.
+3. Проверяет наличие login в `master.sys.server_principals`.
+4. Если `perform_restore=false`, выводит безопасные инструкции по ручному restore в single-user.
+5. Если `perform_restore=true`, выполняет scripted-демонстрацию restore в отдельном single-user контейнере, который наследует те же mounts через `--volumes-from`.
+
+## Как проверить результат
+
+1. Запустить `validate.sh`:
+   - проверяется наличие backup-файла `master`;
+   - если `perform_restore=false`, проверяется, что login существует (подготовка успешна);
+   - если `perform_restore=true`, проверяется, что login отсутствует (эффект отката master).
+2. При ручной демонстрации после restore снова выполнить:
+   `SELECT name FROM master.sys.server_principals WHERE name = N'lab4_test_login';`
+
+## Типовые проблемы
+
+- `BACKUP master` не создаёт файл: нет прав/каталога `/var/opt/mssql/backup`.
+- Restore не стартует: контейнер не в single-user режиме.
+- Ошибка при restore: single-user контейнер запущен не из тех же mounts, что и исходный экземпляр.
+
+## Повторный запуск
+
+Сценарий re-runnable: backup пересоздаётся с `WITH INIT`, тестовый login перед созданием удаляется (если уже существует).
