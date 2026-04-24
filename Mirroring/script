@@ -21,7 +21,10 @@ DB="LibDB"
 BAK_DIR="/var/opt/mssql/backup"
 BAK_FILE="LibDB_mirror.bak"
 TRN_FILE="LibDB_mirror.trn"
-MPORT="5022"
+MPORT="7022"
+P_ENDPOINT="sql1.DOMAIN"
+M_ENDPOINT="sql2.DOMAIN"
+W_ENDPOINT="sql3.DOMAIN"
 
 SQLCMD_P=(docker exec "$PRINCIPAL" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASS" -C -b)
 SQLCMD_M=(docker exec "$MIRROR" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASS" -C -b)
@@ -35,6 +38,22 @@ wait_sql() {
     if [[ $n -gt 60 ]]; then echo "Timeout waiting for $ctn"; exit 1; fi
     sleep 2
   done
+}
+
+retry_sqlcmd() {
+  local attempts="$1"
+  local delay_sec="$2"
+  shift 2
+  local i
+  for ((i=1; i<=attempts; i++)); do
+    if "$@"; then
+      return 0
+    fi
+    if [[ $i -lt $attempts ]]; then
+      sleep "$delay_sec"
+    fi
+  done
+  return 1
 }
 
 echo "=== Ожидание SQL Server (witness, principal, mirror) ==="
@@ -200,6 +219,25 @@ GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql1_login];
 GRANT CONNECT ON ENDPOINT::[Mirroring] TO [sql3_login];
 "
 
+echo "=== Проверка endpoint на всех узлах ==="
+"${SQLCMD_P[@]}" -Q "
+SELECT name, state_desc, port
+FROM sys.tcp_endpoints
+WHERE name = N'Mirroring';
+"
+"${SQLCMD_M[@]}" -Q "
+SELECT name, state_desc, port
+FROM sys.tcp_endpoints
+WHERE name = N'Mirroring';
+"
+"${SQLCMD_W[@]}" -Q "
+SELECT name, state_desc, port
+FROM sys.tcp_endpoints
+WHERE name = N'Mirroring';
+"
+
+sleep 3
+
 echo "=== G: бэкап БД + журнал на principal, RESTORE NORECOVERY на mirror ==="
 docker exec "$PRINCIPAL" bash -lc "rm -f '$BAK_DIR/$BAK_FILE' '$BAK_DIR/$TRN_FILE'" || true
 
@@ -226,10 +264,10 @@ WITH NORECOVERY;
 "
 
 echo "=== H: SET PARTNER (сначала mirror, затем principal) ==="
-"${SQLCMD_M[@]}" -Q "ALTER DATABASE [LibDB] SET PARTNER = N'TCP://sql1:$MPORT';"
-"${SQLCMD_P[@]}" -Q "ALTER DATABASE [LibDB] SET PARTNER = N'TCP://sql2:$MPORT';"
+retry_sqlcmd 8 3 "${SQLCMD_M[@]}" -Q "ALTER DATABASE [LibDB] SET PARTNER = N'TCP://$P_ENDPOINT:$MPORT';"
+retry_sqlcmd 8 3 "${SQLCMD_P[@]}" -Q "ALTER DATABASE [LibDB] SET PARTNER = N'TCP://$M_ENDPOINT:$MPORT';"
 
 echo "=== I: SET WITNESS на principal ==="
-"${SQLCMD_P[@]}" -Q "ALTER DATABASE [LibDB] SET WITNESS = N'TCP://sql3:$MPORT';"
+retry_sqlcmd 10 3 "${SQLCMD_P[@]}" -Q "ALTER DATABASE [LibDB] SET WITNESS = N'TCP://$W_ENDPOINT:$MPORT';"
 
 echo "=== Готово. Запустите validate.sh ==="

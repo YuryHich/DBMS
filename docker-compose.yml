@@ -1,6 +1,7 @@
 services:
   sql1:
     container_name: sql1
+    hostname: sql1
     image: mcr.microsoft.com/mssql/server:2022-latest
     extra_hosts:
       - "sql2.DOMAIN:172.28.100.12"
@@ -25,9 +26,13 @@ services:
     networks:
       dbms-net:
         ipv4_address: 172.28.100.11
+        aliases:
+          - sql1
+          - sql1.DOMAIN
 
   sql2:
     container_name: sql2
+    hostname: sql2
     image: mcr.microsoft.com/mssql/server:2022-latest
     extra_hosts:
       - "sql1.DOMAIN:172.28.100.11"
@@ -52,10 +57,14 @@ services:
     networks:
       dbms-net:
         ipv4_address: 172.28.100.12
+        aliases:
+          - sql2
+          - sql2.DOMAIN
 
 
   sql3:
     container_name: sql3
+    hostname: sql3
     image: mcr.microsoft.com/mssql/server:2022-latest
     extra_hosts:
       - "sql1.DOMAIN:172.28.100.11"
@@ -80,6 +89,9 @@ services:
     networks:
       dbms-net:
         ipv4_address: 172.28.100.13
+        aliases:
+          - sql3
+          - sql3.DOMAIN
         
 
 volumes:

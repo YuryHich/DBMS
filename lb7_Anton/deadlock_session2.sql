@@ -1,0 +1,17 @@
+USE ProjectDB_Lab7;
+GO
+
+BEGIN TRANSACTION;
+
+UPDATE accounts
+SET updated_at = SYSDATETIMEOFFSET()
+WHERE id = '9575b78c-8f47-4b82-9480-f64c060a0939';
+
+WAITFOR DELAY '00:00:10';
+
+UPDATE accounts
+SET updated_at = SYSDATETIMEOFFSET()
+WHERE id = '44b0715a-084c-4c5d-aa2b-bc6553acdf61';
+
+COMMIT;
+GO
