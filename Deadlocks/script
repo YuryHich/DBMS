@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONTAINER="sql1"
+SA_PWD="YourStrongPassw0rd!"
+
+SQLCMD=(docker exec "$CONTAINER" /opt/mssql-tools18/bin/sqlcmd -b -S localhost -U sa -P "$SA_PWD" -C -No)
+
+echo "############################################################"
+echo "# Lab7: Deadlocks, Alerts, Extended Events"
+echo "############################################################"
+
+echo "[1/7] Check SQL Server Agent..."
+"${SQLCMD[@]}" -Q "
+SELECT status, status_desc
+FROM sys.dm_server_services
+WHERE servicename LIKE 'SQL Server Agent%';
+GO
+"
+
+echo "[2/7] Enable Database Mail and create profiles..."
+"${SQLCMD[@]}" -Q "
+EXEC sp_configure 'show advanced options', 1;
+RECONFIGURE;
+EXEC sp_configure 'Database Mail XPs', 1;
+RECONFIGURE;
+GO
+
+-- MailHog Account
+EXEC msdb.dbo.sysmail_add_account_sp
+    @account_name        = 'MailHogAccount',
+    @email_address       = 'sqlserver@local.test',
+    @display_name        = 'SQL Server Notifications',
+    @mailserver_name     = 'mailhog',
+    @port                = 1025,
+    @enable_ssl          = 0,
+    @username            = '',
+    @password            = '';
+GO
+
+-- MailHog Profile
+EXEC msdb.dbo.sysmail_add_profile_sp
+    @profile_name = 'DefaultMailProfile',
+    @description  = 'Default profile for alerts';
+EXEC msdb.dbo.sysmail_add_profileaccount_sp
+    @profile_name  = 'DefaultMailProfile',
+    @account_name  = 'MailHogAccount',
+    @sequence_number = 1;
+EXEC msdb.dbo.sysmail_add_principalprofile_sp
+    @profile_name  = 'DefaultMailProfile',
+    @principal_name = 'public',
+    @is_default    = 1;
+GO
+
+-- Gmail Account
+EXEC msdb.dbo.sysmail_add_account_sp
+    @account_name    = 'GmailAccount',
+    @email_address   = 'gicurij78@gmail.com',
+    @display_name    = 'SQL Server DB Mail',
+    @mailserver_name = 'smtp.gmail.com',
+    @port            = 587,
+    @enable_ssl      = 1,
+    @username        = 'gicurij78@gmail.com',
+    @password        = 'fxck jyuy lfyy xwkx';
+GO
+
+-- Gmail Profile
+EXEC msdb.dbo.sysmail_add_profile_sp
+    @profile_name = 'GmailProfile',
+    @description  = 'Profile for Gmail SMTP';
+EXEC msdb.dbo.sysmail_add_profileaccount_sp
+    @profile_name    = 'GmailProfile',
+    @account_name    = 'GmailAccount',
+    @sequence_number = 1;
+EXEC msdb.dbo.sysmail_add_principalprofile_sp
+    @profile_name   = 'GmailProfile',
+    @principal_name = 'public',
+    @is_default     = 0;
+GO
+
+-- Test mail
+EXEC msdb.dbo.sp_send_dbmail
+    @profile_name = 'DefaultMailProfile',
+    @recipients   = 'admin@test.local',
+    @subject      = 'Test from SQL Server',
+    @body         = 'Database Mail is working!';
+EXEC msdb.dbo.sp_send_dbmail
+    @profile_name = 'GmailProfile',
+    @recipients   = 'hichyurii99@gmail.com',
+    @subject      = 'SQL Server DB Mail',
+    @body         = 'Sent through Gmail!';
+GO
+"
+
+echo "[3/7] Configure SQL Agent Mail Profile..."
+"${SQLCMD[@]}" -Q "
+EXEC msdb.dbo.sp_set_sqlagent_properties
+    @email_save_in_sent_folder = 1;
+GO
+"
+
+echo "[4/7] Create Operator..."
+"${SQLCMD[@]}" -Q "
+USE msdb;
+EXEC sp_add_operator
+    @name                = 'DBATeam',
+    @enabled             = 1,
+    @email_address       = 'admin@test.local',
+    @weekday_pager_start_time = 090000,
+    @weekday_pager_end_time   = 180000;
+GO
+"
+
+echo "[5/7] Create XEvents Session..."
+"${SQLCMD[@]}" -Q "
+USE master;
+IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = 'DeadlockCapture')
+    DROP EVENT SESSION DeadlockCapture ON SERVER;
+GO
+
+CREATE EVENT SESSION DeadlockCapture ON SERVER
+ADD EVENT sqlserver.xml_deadlock_report
+ADD TARGET package0.event_file (
+    SET filename            = N'/var/opt/mssql/xel/deadlocks.xel',
+    max_file_size       = 10,
+    max_rollover_files  = 5
+)
+WITH (
+    MAX_DISPATCH_LATENCY = 5 SECONDS,
+    STARTUP_STATE = ON
+);
+GO
+
+ALTER EVENT SESSION DeadlockCapture ON SERVER STATE = START;
+GO
+"
+
+echo "[6/7] Create deadlock_tracker table..."
+"${SQLCMD[@]}" -Q "
+USE LibDB;
+IF OBJECT_ID('dbo.deadlock_tracker', 'U') IS NOT NULL
+    DROP TABLE dbo.deadlock_tracker;
+GO
+
+CREATE TABLE dbo.deadlock_tracker (
+    last_event_time datetime2 NOT NULL
+);
+INSERT INTO dbo.deadlock_tracker (last_event_time) VALUES ('2000-01-01');
+GO
+"
+
+echo "[7/7] Create SQL Agent Job..."
+"${SQLCMD[@]}" -Q "
+USE msdb;
+
+IF EXISTS (SELECT 1 FROM msdb.dbo.sysjobs WHERE name = 'Deadlock Email Notifier')
+    EXEC sp_delete_job @job_name = 'Deadlock Email Notifier', @delete_unused_schedule = 1;
+GO
+
+EXEC sp_add_job
+    @job_name = 'Deadlock Email Notifier',
+    @enabled = 1,
+    @description = 'Polls XEL for new deadlock events and sends email notification',
+    @owner_login_name = 'sa',
+    @notify_level_email = 0;
+GO
+
+EXEC sp_add_jobstep
+    @job_name = 'Deadlock Email Notifier',
+    @step_name = 'Check XEL and send mail',
+    @step_id = 1,
+    @subsystem = 'TSQL',
+    @database_name = 'LibDB',
+    @command = N'
+SET QUOTED_IDENTIFIER ON;
+SET NOCOUNT ON;
+
+DECLARE @last datetime2, @new_count int, @body nvarchar(max), @latest datetime2;
+
+SELECT @last = last_event_time FROM dbo.deadlock_tracker;
+
+SELECT @new_count = COUNT(*), @latest = MAX(event_time)
+FROM (
+    SELECT xdr.value(''@timestamp'', ''datetime2'') AS event_time
+    FROM (
+        SELECT CAST(event_data AS XML) AS event_data
+        FROM sys.fn_xe_file_target_read_file(
+            ''/var/opt/mssql/xel/deadlocks*.xel'', NULL, NULL, NULL)
+    ) d
+    CROSS APPLY event_data.nodes(''event'') AS X(xdr)
+    WHERE xdr.value(''@name'', ''varchar(50)'') = ''xml_deadlock_report''
+      AND xdr.value(''@timestamp'', ''datetime2'') > @last
+) t;
+
+IF @new_count > 0
+BEGIN
+    SET @body = ''Detected '' + CAST(@new_count AS VARCHAR(10))
+        + '' deadlock(s) in LibDB since ''
+        + CONVERT(VARCHAR(30), @last, 120)
+        + ''. Check XEL files for details.'';
+
+    EXEC msdb.dbo.sp_send_dbmail
+        @profile_name = ''DefaultMailProfile'',
+        @recipients   = ''admin@test.local'',
+        @subject      = ''Deadlock detected in LibDB'',
+        @body         = @body;
+
+    EXEC msdb.dbo.sp_send_dbmail
+        @profile_name = ''GmailProfile'',
+        @recipients   = ''hichyurii99@gmail.com'',
+        @subject      = ''Deadlock detected in LibDB'',
+        @body         = @body;
+
+    UPDATE dbo.deadlock_tracker SET last_event_time = @latest;
+END
+',
+    @on_success_action = 1;
+GO
+
+EXEC sp_add_jobschedule
+    @job_name = 'Deadlock Email Notifier',
+    @name = 'Every 30 seconds',
+    @freq_type = 4,
+    @freq_interval = 1,
+    @freq_subday_type = 2,
+    @freq_subday_interval = 30,
+    @active_start_time = 0;
+GO
+
+EXEC sp_add_jobserver
+    @job_name = 'Deadlock Email Notifier',
+    @server_name = '(LOCAL)';
+GO
+"
+
+echo "OK"
