@@ -2,49 +2,32 @@
 
 ## Цель
 
-Для базы **`LabDB`** настроить регулярные SQL Agent jobs для full, differential и log backup с параметризуемыми расписаниями.
-
-## Краткая теория
-
-Для цепочки восстановления с минимальной потерей данных обычно применяют три типа копий:
-
-1. `FULL` — базовая точка восстановления.
-2. `DIFFERENTIAL` — изменения после последнего full.
-3. `LOG` — журнал транзакций для восстановления до момента времени.
-
-`LOG` backup требует режима `RECOVERY FULL`.
+Для базы **`LibDB`** настроить регулярные SQL Agent jobs для full, differential и log backup с параметризуемыми расписаниями.
 
 ## Параметры сценария
 
-- Контейнер: `compose-sql1-1`.
-- База: `LabDB`.
+- Контейнер: `sql1`.
+- База: `LibDB`.
 - Каталог backup: `/var/opt/mssql/backups`.
-- Время full backup (`HHMMSS`): `20000`.
-- Интервал differential (часы): `6`.
-- Интервал log (минуты): `15`.
 
 ## Предусловия
 
-1. Контейнер `compose-sql1-1` запущен и доступен через `docker exec`.
+1. Контейнер `sql1` запущен и доступен через `docker exec`.
 2. SQL Server Agent работает.
-3. База `LabDB` существует.
-4. Путь `/var/opt/mssql/backups` доступен на запись.
+3. База `LibDB` существует.
 
 ## Что выполняет `script.sh`
 
-1. Переводит базу `LabDB` в `RECOVERY FULL`.
-2. Удаляет существующие jobs `Backup_Full_LabDB`, `Backup_Diff_LabDB`, `Backup_Log_LabDB`.
+1. Переводит базу `LibDB` в `RECOVERY FULL`.
+2. Удаляет существующие jobs `Backup_Full_LibDB`, `Backup_Diff_LibDB`, `Backup_Log_LibDB`.
 3. Создаёт job для полного backup и daily schedule.
-4. Создаёт job для differential backup и расписание каждые `6` часов.
-5. Создаёт job для log backup и расписание каждые `15` минут.
-6. Привязывает jobs к локальному серверу SQL Server Agent.
+4. Создаёт job для differential backup и расписание каждые 6 часов.
+5. Создаёт job для log backup и расписание каждые 15 минут.
 
 ## Как проверить результат
 
-1. Проверить jobs (Backup_Full_LabDB, Backup_Diff_LabDB, Backup_Log_LabDB) в `msdb.dbo.sysjobs`.
-2. Проверить расписания в `msdb.dbo.sysschedules`.
-3. Запустить jobs вручную (`USE msdb; EXEC sp_start_job 'Backup_Full_LabDB';`, `USE msdb; EXEC sp_start_job 'Backup_Diff_LabDB';`, `USE msdb; EXEC sp_start_job 'Backup_Log_LabDB';`) и проверить появление файлов в `/var/opt/mssql/backups`.
-4. Проверить `msdb.dbo.sysjobhistory` на успешные статусы выполнения.
+1. Проверить jobs (Backup_Full_LibDB, Backup_Diff_LibDB, Backup_Log_LibDB) в `msdb.dbo.sysjobs`.
+2. Запустить jobs вручную и проверить появление файлов в `/var/opt/mssql/backups`.
 
 ## Типовые проблемы
 

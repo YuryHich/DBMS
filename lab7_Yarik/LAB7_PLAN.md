@@ -22,13 +22,13 @@ sql/deadlock_session2.sql — сначала B, потом A
 Терминал 1 — запуск первой сессии (она сделает первый UPDATE, затем 10 секунд WAITFOR):
 
 ```bash
-SQLCMDPASSWORD='YourStrongPassw0rd!' sqlcmd -S localhost,14331 -U sa -C -i sql/deadlock_session1.sql
+sqlcmd -S localhost,14331 -U sa -P 'YourStrongPassw0rd!' -C -i Deadlocks/deadlock_session1.sql
 ```
 
 Терминал 2 — сразу после старта первой команды (в течение 10 секунд):
 
 ```bash
-SQLCMDPASSWORD='YourStrongPassw0rd!' sqlcmd -S localhost,14331 -U sa -C -i sql/deadlock_session2.sql
+sqlcmd -S localhost,14331 -U sa -P 'YourStrongPassw0rd!' -C -i Deadlocks/deadlock_session2.sql
 ```
 
 Одна из сессий выведет сообщение об ошибке 1205 (deadlock victim) и откатит транзакцию; вторая завершит COMMIT.

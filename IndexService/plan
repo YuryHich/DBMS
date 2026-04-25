@@ -2,7 +2,7 @@
 
 ## Цель
 
-Настроить SQL Agent job для обслуживания индексов в базе **`LabDB`** с обновлением статистики.
+Настроить SQL Agent job для обслуживания индексов в базе **`LibDB`** с обновлением статистики.
 
 ## Краткая теория
 
@@ -15,7 +15,7 @@
 ## Параметры сценария
 
 - Контейнер: `compose-sql1-1`.
-- База: `LabDB`.
+- База: `LibDB`.
 - Порог `REORGANIZE`: `5%`.
 - Порог `REBUILD`: `30%`.
 - Время weekly запуска (`HHMMSS`): `40000`.
@@ -24,11 +24,11 @@
 
 1. Контейнер `compose-sql1-1` работает.
 2. SQL Server Agent запущен.
-3. База `LabDB` существует и доступна.
+3. База `LibDB` существует и доступна.
 
 ## Что выполняет `script.sh`
 
-1. Удаляет старый job `Index_Maintenance_LabDB`.
+1. Удаляет старый job `Index_Maintenance_LibDB`.
 2. Создаёт job со скриптом анализа `sys.dm_db_index_physical_stats`.
 3. Выполняет:
    - `REORGANIZE`, если фрагментация > `5` и <= `30`;
@@ -38,9 +38,9 @@
 
 ## Как проверить результат
 
-1. Проверить наличие job (Index_Maintenance_LabDB) в `msdb.dbo.sysjobs`.
-2. Запустить job вручную (`USE msdb; EXEC sp_start_job 'Index_Maintenance_LabDB';`) и посмотреть `msdb.dbo.sysjobhistory`.
-3. Сравнить уровни фрагментации до/после через `sys.dm_db_index_physical_stats` (`USE LabDB; SELECT * FROM sys.dm_db_index_physical_stats(DB_ID(), NULL, NULL, NULL, 'SAMPLED')`).
+1. Проверить наличие job (Index_Maintenance_LibDB) в `msdb.dbo.sysjobs`.
+2. Запустить job вручную (`USE msdb; EXEC sp_start_job 'Index_Maintenance_LibDB';`) и посмотреть `msdb.dbo.sysjobhistory`.
+3. Сравнить уровни фрагментации до/после через `sys.dm_db_index_physical_stats` (`USE LibDB; SELECT * FROM sys.dm_db_index_physical_stats(DB_ID(), NULL, NULL, NULL, 'SAMPLED')`).
 
 ## Типовые проблемы
 

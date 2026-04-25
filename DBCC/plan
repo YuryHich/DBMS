@@ -2,35 +2,31 @@
 
 ## Цель
 
-Автоматизировать проверку целостности базы **`LabDB`** через SQL Agent job с `DBCC CHECKDB`.
-
-## Краткая теория
-
-`DBCC CHECKDB` выполняет логическую и физическую проверку структуры БД, помогая выявить повреждения страниц и метаданных до аварийного восстановления.
+Автоматизировать проверку целостности базы **`LibDB`** через SQL Agent job с `DBCC CHECKDB`.
 
 ## Параметры сценария
 
-- Контейнер: `compose-sql1-1`.
-- База: `LabDB`.
+- Контейнер: `sql1`.
+- База: `LibDB`.
 - Время weekly запуска (`HHMMSS`): `30000`.
 
 ## Предусловия
 
-1. Контейнер `compose-sql1-1` доступен.
+1. Контейнер `sql1` доступен.
 2. SQL Server Agent включен.
-3. База `LabDB` существует.
+3. База `LibDB` существует.
 
 ## Что выполняет `script.sh`
 
-1. Удаляет старый job `Integrity_Check_LabDB`.
-2. Создаёт job с шагом `DBCC CHECKDB ([LabDB])`.
+1. Удаляет старый job `Integrity_Check_LibDB`.
+2. Создаёт job с шагом `DBCC CHECKDB ([LibDB])`.
 3. Назначает weekly schedule (воскресенье) на `30000`.
 4. Привязывает job к SQL Server Agent.
 
 ## Как проверить результат
 
-1. Проверить наличие job (Integrity_Check_LabDB) в `msdb.dbo.sysjobs`.
-2. Запустить job вручную (`USE msdb; EXEC sp_start_job 'Integrity_Check_LabDB';`) и проверить `msdb.dbo.sysjobhistory`.
+1. Проверить наличие job (Integrity_Check_LibDB) в `msdb.dbo.sysjobs`.
+2. Запустить job вручную (`USE msdb; EXEC sp_start_job 'Integrity_Check_LibDB';`) и проверить `msdb.dbo.sysjobhistory`.
 3. Убедиться, что шаг CHECKDB завершился без ошибок.
 
 ## Типовые проблемы
